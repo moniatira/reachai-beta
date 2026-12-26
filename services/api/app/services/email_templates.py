@@ -24,13 +24,13 @@ def magic_link_email(magic_url: str, is_new_user: bool = False) -> tuple[str, st
   .wrap {{ max-width: 520px; margin: 0 auto; padding: 48px 24px; }}
   .card {{ background: #FFFFFF; border: 1px solid #E5E5EE; border-radius: 14px; padding: 36px; }}
   .logo {{ font-size: 18px; font-weight: 600; color: #1A1F3D; margin-bottom: 32px; letter-spacing: -0.02em; }}
-  .logo .mark {{ display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; background: #534AB7; color: #FFFFFF; border-radius: 7px; font-weight: 700; margin-right: 6px; vertical-align: middle; font-size: 12px; }}
+  .logo .mark {{ display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; background: #175A74; color: #FFFFFF; border-radius: 7px; font-weight: 700; margin-right: 6px; vertical-align: middle; font-size: 12px; }}
   h1 {{ font-size: 22px; font-weight: 600; margin: 0 0 14px; color: #0A0E27; letter-spacing: -0.01em; }}
   p {{ font-size: 15px; line-height: 1.6; color: #5F5E5A; margin: 0 0 18px; }}
-  .btn {{ display: inline-block; background: #534AB7; color: #FFFFFF !important; text-decoration: none; padding: 13px 28px; border-radius: 8px; font-size: 14px; font-weight: 500; }}
+  .btn {{ display: inline-block; background: #175A74; color: #FFFFFF !important; text-decoration: none; padding: 13px 28px; border-radius: 8px; font-size: 14px; font-weight: 500; }}
   .small {{ font-size: 13px; color: #888780; }}
   .footer {{ text-align: center; font-size: 12px; color: #888780; margin-top: 32px; }}
-  .fallback {{ font-family: "SF Mono", Consolas, monospace; font-size: 12px; background: #F4F4F8; border-radius: 6px; padding: 10px 12px; word-break: break-all; color: #534AB7; }}
+  .fallback {{ font-family: "SF Mono", Consolas, monospace; font-size: 12px; background: #F4F4F8; border-radius: 6px; padding: 10px 12px; word-break: break-all; color: #175A74; }}
 </style>
 </head>
 <body>
@@ -244,12 +244,12 @@ def booking_confirmation_email(
   .wrap{{max-width:520px;margin:0 auto;padding:48px 24px}}
   .card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:36px}}
   .logo{{font-size:18px;font-weight:600;color:#1A1F3D;margin-bottom:32px;letter-spacing:-.02em}}
-  .mark{{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;background:#534AB7;color:#fff;border-radius:7px;font-weight:700;margin-right:6px;vertical-align:middle;font-size:12px}}
+  .mark{{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;background:#175A74;color:#fff;border-radius:7px;font-weight:700;margin-right:6px;vertical-align:middle;font-size:12px}}
   h1{{font-size:22px;font-weight:600;margin:0 0 14px;color:#0A0E27;letter-spacing:-.01em}}
   p{{font-size:15px;line-height:1.6;color:#5F5E5A;margin:0 0 18px}}
-  .btn{{display:inline-block;padding:13px 28px;border-radius:8px;font-size:14px;font-weight:500;text-decoration:none;color:#fff!important;background:#534AB7}}
+  .btn{{display:inline-block;padding:13px 28px;border-radius:8px;font-size:14px;font-weight:500;text-decoration:none;color:#fff!important;background:#175A74}}
   .box{{background:#F4F4FF;border:1px solid #D4D0F5;border-radius:10px;padding:20px 24px;margin:20px 0}}
-  .label{{font-size:12px;font-weight:600;color:#534AB7;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}}
+  .label{{font-size:12px;font-weight:600;color:#175A74;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}}
   .val{{font-size:16px;font-weight:600;color:#1A1F3D;margin-bottom:2px}}
   .sub{{font-size:13px;color:#5F5E5A}}
   .small{{font-size:13px;color:#888780}}
@@ -257,7 +257,7 @@ def booking_confirmation_email(
   .reschedule{{background:#F8F8FC;border:1px solid #E5E5EE;border-radius:10px;padding:18px 22px;margin-top:20px}}
   .reschedule h3{{font-size:14px;font-weight:600;color:#1A1F3D;margin:0 0 12px}}
   .reschedule-btns{{display:flex;gap:10px;flex-wrap:wrap}}
-  .reschedule-btn{{display:inline-block;padding:9px 18px;border-radius:8px;font-size:13px;font-weight:500;text-decoration:none;border:1px solid #D4D0F5;color:#534AB7;background:#fff}}
+  .reschedule-btn{{display:inline-block;padding:9px 18px;border-radius:8px;font-size:13px;font-weight:500;text-decoration:none;border:1px solid #D4D0F5;color:#175A74;background:#fff}}
 </style>
 </head>
 <body>

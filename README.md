@@ -119,7 +119,7 @@ CALENDLY_REDIRECT_URI=https://YOUR-RAILWAY-URL.up.railway.app/v1/calendly/callba
 ADMIN_API_KEY=<generate a long random string>
 DATABASE_URL=<Railway provides this automatically>
 ENVIRONMENT=production
-ALLOWED_ORIGINS=https://moniatira.github.io,https://acmesalon.com
+ALLOWED_ORIGINS=https://reachaiapp.com,https://acmesalon.com
 ```
 
 ### Step 5 — Run database migrations (2 min)

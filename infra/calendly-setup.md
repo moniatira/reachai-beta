@@ -16,7 +16,7 @@ Fill in:
 |-------|-------|
 | App name | ReachAI |
 | Description | AI front desk that books appointments via voice + chat |
-| Website | https://moniatira.github.io/bookring/ |
+| Website | https://reachaiapp.com/ |
 | Redirect URI | `https://YOUR-RAILWAY-URL.up.railway.app/v1/calendly/callback` |
 | Scopes | `default` (Calendly's standard read/write) |
 

@@ -115,7 +115,7 @@ def main():
             "assistant_name": "Maya",
             "greeting": "Hi! I'm Maya from the test workspace. How can I help?",
             "tone": "warm",
-            "brand_primary": "#534AB7",
+            "brand_primary": "#175A74",
         },
     )
     print(f"  ✓ Assistant configured.")

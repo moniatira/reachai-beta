@@ -255,6 +255,8 @@ async def debug_event_types(
 ):
     """Admin-only: fetch raw Calendly event types including full location config."""
     settings = get_settings()
+    if not settings.debug_routes_enabled:
+        raise HTTPException(404, "Not found")
     if not x_admin_key or x_admin_key != settings.admin_api_key:
         raise HTTPException(403, "Admin key required")
 

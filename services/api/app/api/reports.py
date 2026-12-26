@@ -27,8 +27,8 @@ from app.models.workspace import Booking, ChatSession, WorkspaceOwner
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/workspaces", tags=["reports"])
 
-BRAND_COLOR = (83, 74, 183)   # #534AB7 as RGB
-HEADER_BG   = (240, 238, 254) # #F0EFFE
+BRAND_COLOR = (23, 90, 116)   # #175A74 as RGB
+HEADER_BG   = (239, 245, 248) # #EFF5F8
 TEXT_DARK   = (26, 26, 26)
 TEXT_MUTED  = (100, 100, 110)
 

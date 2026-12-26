@@ -40,6 +40,13 @@ async def lifespan(app: FastAPI):
 
     logger.info("ReachAI API starting · environment=%s", settings.environment)
     logger.info("CORS origins: %s", settings.cors_origins)
+
+    try:
+        from app.services.demo_workspace import ensure_demo_workspace
+        await ensure_demo_workspace()
+    except Exception as e:
+        logger.error("Demo workspace seed failed — continuing anyway: %s", e)
+
     yield
     logger.info("ReachAI API shutting down")
 
@@ -51,6 +58,7 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs" if settings.environment != "production" else None,
     redoc_url=None,
+    openapi_url="/openapi.json" if settings.environment != "production" else None,
 )
 
 
@@ -86,15 +94,7 @@ app.include_router(webhooks.router)
 
 @app.get("/v1/ping")
 async def ping():
-    import os
-    from app.core.config import get_settings
-    s = get_settings()
-    return {
-        "calendly_client_id_set": bool(s.calendly_client_id),
-        "calendly_redirect_uri": s.calendly_redirect_uri,
-        "env_CALENDLY_CLIENT_ID": os.environ.get("CALENDLY_CLIENT_ID", "NOT_SET"),
-        "env_CALENDLY_REDIRECT_URI": os.environ.get("CALENDLY_REDIRECT_URI", "NOT_SET"),
-    }
+    return {"status": "ok", "service": "reachai-api"}
 
 
 @app.get("/")

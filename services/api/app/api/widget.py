@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.access import workspace_block_reason
+from app.core.branding import DEFAULT_BRAND_PRIMARY
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models import Workspace
@@ -35,6 +37,10 @@ async def widget_js(slug: str, db: AsyncSession = Depends(get_db)):
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
+    blocked = workspace_block_reason(workspace)
+    if blocked:
+        raise HTTPException(status_code=403, detail=blocked)
+
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
 
     config = {
@@ -42,7 +48,7 @@ async def widget_js(slug: str, db: AsyncSession = Depends(get_db)):
         "workspaceName": workspace.name,
         "assistantName": workspace.assistant_name,
         "greeting": workspace.greeting,
-        "primaryColor": workspace.brand_primary,
+        "primaryColor": workspace.brand_primary or DEFAULT_BRAND_PRIMARY,
         "apiBase": api_base,
         "logoUrl": workspace.logo_url,
     }
@@ -71,7 +77,7 @@ _INLINE_WIDGET_JS = r"""
   if (window.__REACHAI_LOADED__) return;
   window.__REACHAI_LOADED__ = true;
 
-  var primary = cfg.primaryColor || '#534AB7';
+  var primary = cfg.primaryColor || '#175A74';
   var sessionId = null;
   var userTimezone = (function(){
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch(e){ return null; }
@@ -142,7 +148,7 @@ _INLINE_WIDGET_JS = r"""
     +   '<input class="rai-input" placeholder="Type your message…" autocomplete="off" maxlength="2000">'
     +   '<button class="rai-send" type="submit" aria-label="Send">→</button>'
     + '</form>'
-    + '<div class="rai-footer">Powered by <a href="https://moniatira.github.io/bookring/" target="_blank">ReachAI</a></div>';
+    + '<div class="rai-footer">Powered by <a href="https://reachaiapp.com/?utm_source=widget&utm_medium=referral" target="_blank" rel="noopener">ReachAI</a></div>';
 
   document.body.appendChild(bubble);
   document.body.appendChild(panel);

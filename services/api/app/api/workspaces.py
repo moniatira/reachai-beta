@@ -33,7 +33,7 @@ class WorkspaceCreate(BaseModel):
     industry: str | None = None
     assistant_name: str = "Sarah"
     tone: str = "warm"
-    brand_primary: str = "#534AB7"
+    brand_primary: str = "#175A74"
 
 
 class WorkspaceResponse(BaseModel):

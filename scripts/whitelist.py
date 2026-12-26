@@ -10,7 +10,7 @@ Usage:
         [--industry "Salon & spa"] \\
         [--assistant-name Sarah] \\
         [--tone warm] \\
-        [--brand-color "#534AB7"]
+        [--brand-color "#175A74"]
 
 Prints the Calendly connect URL and embed code at the end.
 """
@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--industry", default=None)
     parser.add_argument("--assistant-name", default="Sarah")
     parser.add_argument("--tone", default="warm")
-    parser.add_argument("--brand-color", default="#534AB7")
+    parser.add_argument("--brand-color", default="#175A74")
     args = parser.parse_args()
 
     body = {
