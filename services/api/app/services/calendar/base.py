@@ -122,6 +122,14 @@ class CalendarProvider(ABC):
         """
         return False
 
+    async def list_busy_blocks(
+        self,
+        date_range_start: datetime,
+        date_range_end: datetime,
+    ) -> list[tuple[datetime, datetime]]:
+        """Return busy windows in the range. Default is empty (no external busy data)."""
+        return []
+
     @abstractmethod
     async def health_check(self) -> bool:
         """Quick test that the connection is working. Used by dashboard.

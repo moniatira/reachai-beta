@@ -10,6 +10,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from app.core.config import get_settings
 from app.core.db import Base
 from app.models import workspace  # noqa: F401 - register models with Base
+from app.models import staff  # noqa: F401
+from app.models import calendar_connection  # noqa: F401
+from app.models import user  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

@@ -23,6 +23,7 @@ from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.calendar.outlook_provider import OUTLOOK_SCOPES, OUTLOOK_TOKEN_URL_TEMPLATE
 from app.core.security import encrypt_token
+from app.services.staff_scheduling import attach_connection_to_staff
 
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ def _state_serializer():
 async def outlook_connect(
     slug: str,
     staff_name: str | None = Query(None, description="Name of the staff member this calendar belongs to"),
+    staff_id: str | None = Query(None, description="Staff member ID to attach this calendar to"),
     db: AsyncSession = Depends(get_db),
 ):
     """Start the Outlook OAuth flow."""
@@ -56,7 +58,7 @@ async def outlook_connect(
     tenant = settings.outlook_tenant_id or "common"
     serializer = _state_serializer()
     nonce = secrets.token_urlsafe(16)
-    state = serializer.dumps({"slug": slug, "nonce": nonce, "staff_name": staff_name})
+    state = serializer.dumps({"slug": slug, "nonce": nonce, "staff_name": staff_name, "staff_id": staff_id})
 
     params = {
         "client_id": settings.outlook_client_id,
@@ -99,6 +101,7 @@ async def outlook_callback(
 
     slug = state_data["slug"]
     staff_name = state_data.get("staff_name")
+    staff_id = state_data.get("staff_id")
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
@@ -176,6 +179,7 @@ async def outlook_callback(
         existing.active = True
         if staff_name:
             existing.staff_name = staff_name
+        conn = existing
     else:
         new_conn = CalendarConnection(
             workspace_id=workspace.id,
@@ -190,6 +194,10 @@ async def outlook_callback(
             active=True,
         )
         db.add(new_conn)
+        await db.flush()
+        conn = new_conn
+
+    await attach_connection_to_staff(db, workspace.id, conn, staff_id, staff_name)
 
     # Set primary provider (first connection wins; can be changed from dashboard)
     if not workspace.primary_calendar_provider:

@@ -18,13 +18,14 @@ from app.services.calendar.base import CalendarProvider, CalendarProviderError
 from app.services.calendar.calendly_provider import CalendlyProvider
 from app.services.calendar.demo_provider import DemoCalendarProvider
 from app.services.calendar.google_provider import GoogleCalendarProvider
+from app.services.calendar.internal_provider import InternalCalendarProvider
 from app.services.calendar.outlook_provider import OutlookCalendarProvider
 
 
 logger = logging.getLogger(__name__)
 
 
-PROVIDER_NAMES = {"calendly", "google", "outlook"}
+PROVIDER_NAMES = {"calendly", "google", "outlook", "internal"}
 
 
 class _DemoConnection:
@@ -161,6 +162,13 @@ def _instantiate(
 
     if connection.provider == "calendly":
         return CalendlyProvider(connection=connection, db=db)
+
+    if connection.provider == "internal":
+        return InternalCalendarProvider(
+            db=db,
+            workspace_id=connection.workspace_id,
+            staff_member_id=connection.staff_member_id,
+        )
 
     raise CalendarProviderError(f"Unknown calendar provider: {connection.provider}")
 

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
-from app.api import auth, calendar_status, calendly_oauth, chat, conversations, debug, google_oauth, health, knowledge, onboarding, outlook_oauth, reports, services, site_extract, version, webhooks, widget, workspaces
+from app.api import auth, calendar_status, calendly_oauth, chat, conversations, debug, directory, google_oauth, health, knowledge, master_calendar, onboarding, outlook_oauth, reports, services, site_extract, staff, version, webhooks, widget, workspaces
 from app.core.config import get_settings
 
 
@@ -74,6 +74,9 @@ app.add_middleware(
 
 app.include_router(health.router)
 app.include_router(workspaces.router)
+app.include_router(staff.router)
+app.include_router(master_calendar.router)
+app.include_router(directory.router)
 app.include_router(auth.router)
 app.include_router(onboarding.router)
 app.include_router(site_extract.router)

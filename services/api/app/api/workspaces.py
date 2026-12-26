@@ -14,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.directory import normalize_category, normalize_zip_codes
 from app.core.jwt_utils import get_current_user_optional
 from app.models import Workspace
 from app.models.user import User
 from app.models.workspace import BUSINESS, PENDING, WorkspaceOwner, ChatSession, Booking, KnowledgeDocument
 from app.services.calendly import build_authorize_url
+from app.services.master_calendar import cancel_mirrored_master_event, cancel_staff_calendar_event
 
 
 router = APIRouter(prefix="/v1/workspaces", tags=["workspaces"])
@@ -34,6 +36,13 @@ class WorkspaceCreate(BaseModel):
     assistant_name: str = "Sarah"
     tone: str = "warm"
     brand_primary: str = "#175A74"
+    business_category: str | None = None
+    service_zip_codes: list[str] | str | None = None
+    service_radius_miles: int | None = Field(None, ge=0)
+    directory_opt_in: bool | None = None
+    booking_routing: str | None = None
+    weekly_hours: dict | None = None
+    timezone: str | None = None
 
 
 class WorkspaceResponse(BaseModel):
@@ -51,6 +60,15 @@ class WorkspaceResponse(BaseModel):
     greeting: str | None = None
     tone: str | None = None
     brand_primary: str | None = None
+    business_category: str | None = None
+    service_zip_codes: list[str] | None = None
+    service_radius_miles: int | None = None
+    directory_opt_in: bool = False
+    booking_routing: str | None = None
+    weekly_hours: dict | None = None
+    timezone: str | None = None
+    master_calendar_connection_id: str | None = None
+    master_external_calendar_id: str | None = None
 
 
 class WorkspaceMeListItem(BaseModel):
@@ -61,6 +79,36 @@ class WorkspaceMeListItem(BaseModel):
     trial_status: str
     calendly_connected: bool
     embed_code: str
+    business_category: str | None = None
+    directory_opt_in: bool = False
+
+
+def _workspace_response(workspace: Workspace, api_base: str) -> WorkspaceResponse:
+    return WorkspaceResponse(
+        id=workspace.id,
+        slug=workspace.slug,
+        name=workspace.name,
+        owner_email=workspace.owner_email,
+        whitelisted=workspace.whitelisted,
+        calendly_connected=workspace.calendly_token is not None,
+        calendly_connect_url=build_authorize_url(workspace.slug),
+        embed_code=f'<script src="{api_base}/v1/widget/{workspace.slug}.js" async></script>',
+        onboarding_step=workspace.onboarding_step,
+        trial_status=workspace.trial_status,
+        assistant_name=workspace.assistant_name,
+        greeting=workspace.greeting,
+        tone=workspace.tone,
+        brand_primary=workspace.brand_primary,
+        business_category=workspace.business_category,
+        service_zip_codes=workspace.service_zip_codes,
+        service_radius_miles=workspace.service_radius_miles,
+        directory_opt_in=bool(workspace.directory_opt_in),
+        booking_routing=workspace.booking_routing,
+        weekly_hours=workspace.weekly_hours,
+        timezone=workspace.timezone,
+        master_calendar_connection_id=workspace.master_calendar_connection_id,
+        master_external_calendar_id=workspace.master_external_calendar_id,
+    )
 
 
 @router.post("", response_model=WorkspaceResponse)
@@ -105,6 +153,15 @@ async def create_workspace(
         owner_email = str(payload.owner_email)
         owner_user_id = None
 
+    try:
+        zip_codes = normalize_zip_codes(payload.service_zip_codes)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    routing = (payload.booking_routing or "least_booked").lower()
+    if routing not in {"least_booked", "round_robin", "preferred"}:
+        raise HTTPException(400, "booking_routing must be least_booked, round_robin, or preferred")
+
     workspace = Workspace(
         slug=payload.slug,
         name=payload.name,
@@ -117,6 +174,13 @@ async def create_workspace(
         whitelisted=True,
         onboarding_step=BUSINESS,
         trial_status=PENDING,
+        business_category=normalize_category(payload.business_category),
+        service_zip_codes=zip_codes,
+        service_radius_miles=payload.service_radius_miles,
+        directory_opt_in=bool(payload.directory_opt_in) if payload.directory_opt_in is not None else False,
+        booking_routing=routing,
+        weekly_hours=payload.weekly_hours,
+        timezone=payload.timezone,
     )
     db.add(workspace)
     await db.flush()
@@ -129,22 +193,8 @@ async def create_workspace(
     await db.refresh(workspace)
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
-    return WorkspaceResponse(
-        id=workspace.id,
-        slug=workspace.slug,
-        name=workspace.name,
-        owner_email=workspace.owner_email,
-        whitelisted=workspace.whitelisted,
-        calendly_connected=False,
-        calendly_connect_url=build_authorize_url(workspace.slug),
-        embed_code=f'<script src="{api_base}/v1/widget/{workspace.slug}.js" async></script>',
-        onboarding_step=workspace.onboarding_step,
-        trial_status=workspace.trial_status,
-        assistant_name=workspace.assistant_name,
-        greeting=workspace.greeting,
-        tone=workspace.tone,
-        brand_primary=workspace.brand_primary,
-    )
+    await db.refresh(workspace, ["calendly_token"])
+    return _workspace_response(workspace, api_base)
 
 
 @router.get("/me", response_model=list[WorkspaceMeListItem])
@@ -179,6 +229,8 @@ async def list_my_workspaces(
                 trial_status=w.trial_status,
                 calendly_connected=w.calendly_token is not None,
                 embed_code=f'<script src="{api_base}/v1/widget/{w.slug}.js" async></script>',
+                business_category=w.business_category,
+                directory_opt_in=bool(w.directory_opt_in),
             )
         )
 
@@ -215,22 +267,7 @@ async def get_workspace(
             raise HTTPException(403, "You don't have access to this workspace")
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
-    return WorkspaceResponse(
-        id=workspace.id,
-        slug=workspace.slug,
-        name=workspace.name,
-        owner_email=workspace.owner_email,
-        whitelisted=workspace.whitelisted,
-        calendly_connected=workspace.calendly_token is not None,
-        calendly_connect_url=build_authorize_url(workspace.slug),
-        embed_code=f'<script src="{api_base}/v1/widget/{workspace.slug}.js" async></script>',
-        onboarding_step=workspace.onboarding_step,
-        trial_status=workspace.trial_status,
-        assistant_name=workspace.assistant_name,
-        greeting=workspace.greeting,
-        tone=workspace.tone,
-        brand_primary=workspace.brand_primary,
-    )
+    return _workspace_response(workspace, api_base)
 
 
 # ── Settings PATCH ─────────────────────────────────────────────────────────
@@ -241,6 +278,15 @@ class WorkspaceSettingsUpdate(BaseModel):
     greeting: str | None = None
     tone: str | None = None
     brand_primary: str | None = None
+    business_category: str | None = None
+    service_zip_codes: list[str] | str | None = None
+    service_radius_miles: int | None = Field(None, ge=0)
+    directory_opt_in: bool | None = None
+    booking_routing: str | None = None
+    weekly_hours: dict | None = None
+    timezone: str | None = None
+    master_calendar_connection_id: str | None = None
+    master_external_calendar_id: str | None = None
 
 
 @router.patch("/{slug}/settings", response_model=WorkspaceResponse)
@@ -282,28 +328,37 @@ async def update_workspace_settings(
         workspace.tone = payload.tone
     if payload.brand_primary is not None:
         workspace.brand_primary = payload.brand_primary
+    if payload.business_category is not None:
+        workspace.business_category = normalize_category(payload.business_category)
+    if payload.service_zip_codes is not None:
+        try:
+            workspace.service_zip_codes = normalize_zip_codes(payload.service_zip_codes)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    if payload.service_radius_miles is not None:
+        workspace.service_radius_miles = payload.service_radius_miles
+    if payload.directory_opt_in is not None:
+        workspace.directory_opt_in = payload.directory_opt_in
+    if payload.booking_routing is not None:
+        routing = payload.booking_routing.lower()
+        if routing not in {"least_booked", "round_robin", "preferred"}:
+            raise HTTPException(400, "booking_routing must be least_booked, round_robin, or preferred")
+        workspace.booking_routing = routing
+    if payload.weekly_hours is not None:
+        workspace.weekly_hours = payload.weekly_hours
+    if payload.timezone is not None:
+        workspace.timezone = payload.timezone
+    if payload.master_calendar_connection_id is not None:
+        workspace.master_calendar_connection_id = payload.master_calendar_connection_id or None
+    if payload.master_external_calendar_id is not None:
+        workspace.master_external_calendar_id = payload.master_external_calendar_id or None
 
     await db.commit()
     await db.refresh(workspace)
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
     await db.refresh(workspace, ["calendly_token"])
-    return WorkspaceResponse(
-        id=workspace.id,
-        slug=workspace.slug,
-        name=workspace.name,
-        owner_email=workspace.owner_email,
-        whitelisted=workspace.whitelisted,
-        calendly_connected=workspace.calendly_token is not None,
-        calendly_connect_url=build_authorize_url(workspace.slug),
-        embed_code=f'<script src="{api_base}/v1/widget/{workspace.slug}.js" async></script>',
-        onboarding_step=workspace.onboarding_step,
-        trial_status=workspace.trial_status,
-        assistant_name=workspace.assistant_name,
-        greeting=workspace.greeting,
-        tone=workspace.tone,
-        brand_primary=workspace.brand_primary,
-    )
+    return _workspace_response(workspace, api_base)
 
 
 # ── Analytics ──────────────────────────────────────────────────────────────
@@ -396,6 +451,9 @@ class AppointmentItem(BaseModel):
     channel: str
     scheduled_for: str
     duration_minutes: int
+    staff_name: str | None = None
+    staff_member_id: str | None = None
+    status: str | None = None
 
 
 @router.get("/{slug}/assign-owner")
@@ -589,17 +647,19 @@ async def delete_appointment(
     if not booking or booking.workspace_id != workspace.id:
         raise HTTPException(404, "Appointment not found")
 
-    # Best-effort: cancel on the calendar provider before removing from DB
+    # Best-effort: cancel on the staff calendar and master calendar before removing from DB
     calendar_cancelled = False
-    if booking.event_uri:
-        try:
+    try:
+        calendar_cancelled = await cancel_staff_calendar_event(db, booking)
+        if not calendar_cancelled and booking.event_uri:
             from app.services.calendar.registry import get_provider_for_workspace
             provider = await get_provider_for_workspace(workspace, db)
             if provider:
                 calendar_cancelled = await provider.cancel_booking(booking.event_uri)
-        except Exception as e:
-            import logging as _log
-            _log.getLogger(__name__).warning("Could not cancel booking on provider: %s", e)
+        await cancel_mirrored_master_event(db, workspace, booking)
+    except Exception as e:
+        import logging as _log
+        _log.getLogger(__name__).warning("Could not cancel booking on provider: %s", e)
 
     await db.delete(booking)
     await db.commit()
@@ -658,6 +718,52 @@ async def get_workspace_appointments(
             channel=b.channel,
             scheduled_for=b.scheduled_for.isoformat(),
             duration_minutes=b.duration_minutes,
+            staff_name=b.staff_name,
+            staff_member_id=b.staff_member_id,
+            status=b.status or "confirmed",
         )
         for b in bookings
     ]
+
+
+@router.post("/{slug}/appointments/{booking_id}/cancel")
+async def cancel_appointment(
+    slug: str,
+    booking_id: str,
+    db: AsyncSession = Depends(get_db),
+    x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
+    user_id: str | None = Depends(get_current_user_optional),
+):
+    """Soft-cancel a booking so utilization can count it without deleting history."""
+    settings = get_settings()
+    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    result = await db.execute(select(Workspace).where(Workspace.slug == slug))
+    workspace = result.scalar_one_or_none()
+    if not workspace:
+        raise HTTPException(404, "Workspace not found")
+    if not is_admin:
+        if not user_id:
+            raise HTTPException(401, "Authentication required")
+        owner_check = await db.execute(
+            select(WorkspaceOwner).where(
+                WorkspaceOwner.workspace_id == workspace.id,
+                WorkspaceOwner.user_id == user_id,
+            )
+        )
+        if not owner_check.scalar_one_or_none():
+            raise HTTPException(403, "Access denied")
+    booking = await db.get(Booking, booking_id)
+    if not booking or booking.workspace_id != workspace.id:
+        raise HTTPException(404, "Appointment not found")
+
+    calendar_cancelled = False
+    try:
+        calendar_cancelled = await cancel_staff_calendar_event(db, booking)
+        await cancel_mirrored_master_event(db, workspace, booking)
+    except Exception as e:
+        import logging as _log
+        _log.getLogger(__name__).warning("Could not cancel booking on provider: %s", e)
+
+    booking.status = "cancelled"
+    await db.commit()
+    return {"ok": True, "cancelled": booking_id, "calendar_cancelled": calendar_cancelled}
