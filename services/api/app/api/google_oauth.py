@@ -212,7 +212,7 @@ body{{font-family:-apple-system,sans-serif;background:#FAFAFC;color:#1A1F3D;disp
 h1{{font-size:24px;margin:0 0 10px;font-weight:600}}
 p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 12px}}
 .small{{font-size:13px;color:#888780}}
-.brand{{margin-top:32px;color:#534AB7;font-weight:600;font-size:14px}}
+.brand{{margin-top:32px;color:#175A74;font-weight:600;font-size:14px}}
 </style>
 </head>
 <body>
@@ -237,7 +237,7 @@ body{{font-family:-apple-system,sans-serif;background:#FAFAFC;color:#1A1F3D;disp
 .card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:36px;max-width:480px}}
 h1{{color:#A32D2D;font-size:20px;margin:0 0 12px;font-weight:600}}
 p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 18px}}
-.brand{{margin-top:24px;color:#534AB7;font-weight:600;font-size:14px}}
+.brand{{margin-top:24px;color:#175A74;font-weight:600;font-size:14px}}
 </style></head>
 <body>
 <div class="card">

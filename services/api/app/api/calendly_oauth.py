@@ -130,13 +130,13 @@ def _success_page(name: str) -> str:
 body{{font-family:-apple-system,sans-serif;background:#FAFAFC;color:#1A1F3D;
 display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}
 .card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:48px;
-max-width:480px;text-align:center;box-shadow:0 20px 48px rgba(83,74,183,.08)}}
+max-width:480px;text-align:center;box-shadow:0 20px 48px rgba(23,90,116,.08)}}
 .check{{width:64px;height:64px;border-radius:50%;background:#E1F5EE;
 color:#0F6E56;display:flex;align-items:center;justify-content:center;
 font-size:28px;margin:0 auto 22px}}
 h1{{font-size:26px;margin:0 0 10px;font-weight:600}}
 p{{color:#5F5E5A;font-size:15px;line-height:1.6}}
-.brand{{margin-top:32px;color:#534AB7;font-weight:600;font-size:14px;letter-spacing:.02em}}
+.brand{{margin-top:32px;color:#175A74;font-weight:600;font-size:14px;letter-spacing:.02em}}
 </style></head><body>
 <div class="card">
   <div class="check">✓</div>

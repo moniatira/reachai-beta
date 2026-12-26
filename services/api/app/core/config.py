@@ -45,10 +45,26 @@ class Settings(BaseSettings):
     outlook_redirect_uri: str = "http://localhost:8000/v1/outlook/callback"
     outlook_tenant_id: str = "common"
 
+    # Early access: ReachAI is free, so trial timers must not lock workspaces.
+    # Set EARLY_ACCESS_FREE=false only when paid plans and trial enforcement ship.
+    early_access_free: bool = True
+
+    # Comma-separated public demo workspace slugs that use the simulated calendar.
+    demo_workspace_slugs: str = "demo-salon"
+
+    # When false, /v1/debug/* returns 404 even with a valid admin key.
+    # Defaults to enabled outside production.
+    debug_endpoints_enabled: bool | None = None
 
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def debug_routes_enabled(self) -> bool:
+        if self.debug_endpoints_enabled is not None:
+            return self.debug_endpoints_enabled
+        return self.environment != "production"
 
 
 @lru_cache

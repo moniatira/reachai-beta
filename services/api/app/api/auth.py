@@ -223,12 +223,12 @@ def _success_page(session_token: str) -> str:
 <title>Signed in · ReachAI</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#FAFAFC;color:#1A1F3D;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}
-.card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:48px;max-width:440px;text-align:center;box-shadow:0 20px 48px rgba(83,74,183,.08)}}
+.card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:48px;max-width:440px;text-align:center;box-shadow:0 20px 48px rgba(23,90,116,.08)}}
 .check{{width:64px;height:64px;border-radius:50%;background:#E1F5EE;color:#0F6E56;display:flex;align-items:center;justify-content:center;font-size:28px;margin:0 auto 22px}}
 h1{{font-size:26px;margin:0 0 10px;font-weight:600}}
 p{{color:#5F5E5A;font-size:15px;line-height:1.6;margin:0 0 18px}}
-.brand{{margin-top:32px;color:#534AB7;font-weight:600;font-size:14px;letter-spacing:.02em}}
-.btn{{display:inline-block;background:#534AB7;color:#fff;text-decoration:none;padding:12px 24px;border-radius:8px;font-size:14px;font-weight:500;margin-top:8px}}
+.brand{{margin-top:32px;color:#175A74;font-weight:600;font-size:14px;letter-spacing:.02em}}
+.btn{{display:inline-block;background:#175A74;color:#fff;text-decoration:none;padding:12px 24px;border-radius:8px;font-size:14px;font-weight:500;margin-top:8px}}
 </style>
 </head>
 <body>
@@ -262,8 +262,8 @@ body{{font-family:-apple-system,sans-serif;background:#FAFAFC;color:#1A1F3D;disp
 .card{{background:#fff;border:1px solid #E5E5EE;border-radius:14px;padding:36px;max-width:480px}}
 h1{{color:#A32D2D;font-size:20px;margin:0 0 12px;font-weight:600}}
 p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 18px}}
-.brand{{margin-top:24px;color:#534AB7;font-weight:600;font-size:14px}}
-.btn{{display:inline-block;background:#534AB7;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:500}}
+.brand{{margin-top:24px;color:#175A74;font-weight:600;font-size:14px}}
+.btn{{display:inline-block;background:#175A74;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:500}}
 </style>
 </head>
 <body>

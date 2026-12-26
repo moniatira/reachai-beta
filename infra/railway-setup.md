@@ -55,7 +55,7 @@ In the Railway dashboard (https://railway.app/dashboard) → your project → Va
 | `CALENDLY_REDIRECT_URI` | `https://YOUR-RAILWAY-URL/v1/calendly/callback` |
 | `ADMIN_API_KEY` | Generate: `openssl rand -hex 32` |
 | `SESSION_SECRET_KEY` | Generate: `openssl rand -hex 32` |
-| `ALLOWED_ORIGINS` | `https://moniatira.github.io,https://acmesalon.com` |
+| `ALLOWED_ORIGINS` | `https://reachaiapp.com,https://acmesalon.com` |
 | `ENVIRONMENT` | `production` |
 | `LOG_LEVEL` | `INFO` |
 
@@ -145,4 +145,4 @@ Check `DATABASE_URL` is set in Variables. Railway sets this automatically when y
 The URL must use `postgresql+asyncpg://` prefix. See step 5 note.
 
 **CORS errors from the GitHub Pages site**
-Add `https://moniatira.github.io` to `ALLOWED_ORIGINS`.
+Add `https://reachaiapp.com` to `ALLOWED_ORIGINS`.

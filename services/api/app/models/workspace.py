@@ -65,7 +65,7 @@ class Workspace(Base):
     )
     tone: Mapped[str] = mapped_column(String(40), default="warm")
 
-    brand_primary: Mapped[str] = mapped_column(String(20), default="#534AB7")
+    brand_primary: Mapped[str] = mapped_column(String(20), default="#175A74")
     logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     whitelisted: Mapped[bool] = mapped_column(Boolean, default=False)

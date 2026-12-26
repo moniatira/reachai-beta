@@ -26,11 +26,13 @@ from app.models.workspace import (
     ASSISTANT,
     BUSINESS,
     CALENDAR,
+    ACTIVE,
     COMPLETE,
     NOT_STARTED,
     PENDING,
     WorkspaceOwner,
 )
+from app.core.config import get_settings
 from app.models.user import User
 
 
@@ -284,8 +286,11 @@ async def complete_onboarding(
         )
 
     workspace.onboarding_step = COMPLETE
-    # Day 5 will set trial_status=TRIAL and trial_ends_at after Stripe checkout.
-    # For Day 2, we just mark it ready.
+    # Early access is free: mark the workspace active with no trial lockout.
+    # When paid plans ship, set EARLY_ACCESS_FREE=false and start a trial here.
+    if get_settings().early_access_free:
+        workspace.trial_status = ACTIVE
+        workspace.trial_ends_at = None
     await db.commit()
     await db.refresh(workspace)
 

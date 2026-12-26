@@ -4,6 +4,8 @@ Day 2.5 update — incorporates extracted_business_info JSON so Sarah
 can answer real questions about the SMB's services, contact info, FAQs.
 """
 from datetime import datetime
+from app.core.access import is_demo_workspace
+from app.core.branding import DEMO_CONTACT_EMAIL
 from app.models import Workspace
 
 
@@ -105,12 +107,13 @@ def _format_business_knowledge(workspace: Workspace) -> str:
     if not info:
         # Fallback when extraction hasn't run yet
         industry = workspace.industry or "service business"
+        contact = DEMO_CONTACT_EMAIL if is_demo_workspace(workspace) else workspace.owner_email
         return f"""═══════════════════════════════════════════════════════════════════
 ABOUT {workspace.name.upper()}
 ═══════════════════════════════════════════════════════════════════
 {workspace.name} is a {industry}. Detailed information about our services
 isn't loaded yet — if a visitor asks for specifics, acknowledge that and
-suggest reaching out to {workspace.owner_email} directly."""
+suggest reaching out to {contact} directly."""
 
     lines = [
         "═══════════════════════════════════════════════════════════════════",
@@ -219,4 +222,17 @@ def build_system_prompt(
     )
     if knowledge_docs:
         base = base + "\n\n" + _format_knowledge_docs(knowledge_docs)
+    if is_demo_workspace(workspace):
+        base += """
+
+═══════════════════════════════════════════════════════════════════
+DEMO MODE
+═══════════════════════════════════════════════════════════════════
+This is the public ReachAI demo for a fictional salon. Be clear that
+bookings are simulated test bookings, not real appointments.
+Use list_services and find_available_slots — they return the demo menu
+and sample times. After confirm_booking succeeds, tell the visitor the
+test booking is confirmed. Do not promise a real confirmation email or
+a real chair. Contact for this demo is hello@reachaiapp.com.
+"""
     return base

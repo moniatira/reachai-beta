@@ -22,6 +22,7 @@ from anthropic import AsyncAnthropic
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.access import is_demo_workspace
 from app.core.config import get_settings
 from app.models import Workspace, Booking
 from app.models.workspace import KnowledgeDocument
@@ -169,6 +170,8 @@ async def _execute_tool(
     """Run a single tool call and return its result for Claude."""
     try:
         if tool_name == "list_staff":
+            if is_demo_workspace(workspace):
+                return {"staff": [], "note": "Single calendar — no staff selection needed."}
             result = await db.execute(
                 select(CalendarConnection).where(
                     CalendarConnection.workspace_id == workspace.id,
@@ -425,7 +428,7 @@ async def _execute_tool(
 
             # Reschedule URL for email: from Calendly API response, or service lookup for Google/Outlook
             chat_url = workspace.website_url or None
-            if not reschedule_url:
+            if not reschedule_url and not is_demo_workspace(workspace):
                 try:
                     _provider = await get_provider_for_workspace(workspace, db)
                     if _provider:
@@ -436,8 +439,28 @@ async def _execute_tool(
                 except Exception:
                     pass
 
-            # Send confirmation email with .ics
+            # Propagate booking metadata back to the session
+            meta["booked"] = True
+            meta["customer_name"] = customer_name
+            meta["customer_email"] = customer_email
+            meta["customer_phone"] = customer_phone
+
+            # Send confirmation email with .ics (skipped for the public demo)
             email_sent = False
+            if is_demo_workspace(workspace):
+                return {
+                    "booking_confirmed": True,
+                    "booking_id": booking.id,
+                    "service": service_name,
+                    "scheduled_for": scheduled_for.isoformat(),
+                    "duration_minutes": duration_minutes,
+                    "confirmation_email_sent": False,
+                    "demo": True,
+                    "note": (
+                        "This is a simulated demo booking. No real appointment "
+                        "was reserved and no confirmation email was sent."
+                    ),
+                }
             try:
                 from app.services.email_templates import booking_confirmation_email
                 from app.services.resend_client import send_email
@@ -466,12 +489,6 @@ async def _execute_tool(
                 email_sent = True
             except Exception as e:
                 logger.warning("Failed to send booking confirmation email: %s", e)
-
-            # Propagate booking metadata back to the session
-            meta["booked"] = True
-            meta["customer_name"] = customer_name
-            meta["customer_email"] = customer_email
-            meta["customer_phone"] = customer_phone
 
             result: dict[str, Any] = {
                 "booking_confirmed": True,

@@ -10,11 +10,13 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.access import is_demo_workspace
 from app.core.config import get_settings
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.calendar.base import CalendarProvider, CalendarProviderError
 from app.services.calendar.calendly_provider import CalendlyProvider
+from app.services.calendar.demo_provider import DemoCalendarProvider
 from app.services.calendar.google_provider import GoogleCalendarProvider
 from app.services.calendar.outlook_provider import OutlookCalendarProvider
 
@@ -23,6 +25,19 @@ logger = logging.getLogger(__name__)
 
 
 PROVIDER_NAMES = {"calendly", "google", "outlook"}
+
+
+class _DemoConnection:
+    """Stand-in connection so demo slot aggregation can reuse the multi-staff path."""
+
+    id = "demo-calendar"
+    staff_name = "Demo Salon"
+    account_email = "hello@reachaiapp.com"
+    provider = "demo"
+
+
+def _demo_provider(workspace: Workspace, db: AsyncSession) -> DemoCalendarProvider:
+    return DemoCalendarProvider(db=db, workspace_id=workspace.id)
 
 
 async def get_provider_for_workspace(
@@ -34,6 +49,9 @@ async def get_provider_for_workspace(
       1. workspace.primary_calendar_provider (explicit choice)
       2. Most recently connected active CalendarConnection (fallback)
     """
+    if is_demo_workspace(workspace):
+        return _demo_provider(workspace, db)
+
     settings = get_settings()
 
     result = await db.execute(
@@ -73,8 +91,16 @@ async def get_provider_by_connection_id(
         )
     )
     connection = result.scalar_one_or_none()
+    if connection_id == "demo-calendar":
+        return DemoCalendarProvider(db=db)
     if not connection:
         return None
+
+    ws_result = await db.execute(select(Workspace).where(Workspace.id == connection.workspace_id))
+    workspace = ws_result.scalar_one_or_none()
+    if workspace and is_demo_workspace(workspace):
+        return _demo_provider(workspace, db)
+
     return _instantiate(connection, settings, db=db)
 
 
@@ -86,6 +112,9 @@ async def get_all_providers_for_workspace(
     Used to aggregate availability across multiple staff members.
     Returns pairs sorted by staff_name (nulls last), then created_at.
     """
+    if is_demo_workspace(workspace):
+        return [(_DemoConnection(), _demo_provider(workspace, db))]  # type: ignore[list-item]
+
     settings = get_settings()
     result = await db.execute(
         select(CalendarConnection).where(

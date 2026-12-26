@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.access import is_demo_workspace, workspace_block_reason
 from app.core.db import get_db
 from app.models import ChatSession, Workspace
 from app.models.calendar_connection import CalendarConnection
@@ -45,21 +46,26 @@ async def chat(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found or not active")
 
-    conn_result = await db.execute(
-        select(CalendarConnection).where(
-            CalendarConnection.workspace_id == workspace.id,
-            CalendarConnection.active.is_(True),
-        ).limit(1)
-    )
-    has_calendar = conn_result.scalar_one_or_none() is not None
-    if not has_calendar:
-        await db.refresh(workspace, ["calendly_token"])
-        has_calendar = workspace.calendly_token is not None
-    if not has_calendar:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{workspace.name} hasn't connected their calendar yet.",
+    blocked = workspace_block_reason(workspace)
+    if blocked:
+        raise HTTPException(status_code=403, detail=blocked)
+
+    if not is_demo_workspace(workspace):
+        conn_result = await db.execute(
+            select(CalendarConnection).where(
+                CalendarConnection.workspace_id == workspace.id,
+                CalendarConnection.active.is_(True),
+            ).limit(1)
         )
+        has_calendar = conn_result.scalar_one_or_none() is not None
+        if not has_calendar:
+            await db.refresh(workspace, ["calendly_token"])
+            has_calendar = workspace.calendly_token is not None
+        if not has_calendar:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{workspace.name} hasn't connected their calendar yet.",
+            )
 
     if payload.session_id:
         session_result = await db.execute(
