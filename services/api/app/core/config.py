@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # Email (Resend)
     resend_api_key: str = ""
     from_email: str = "ReachAI <onboarding@resend.dev>"
+    # Optional founder inbox for new-workspace signup alerts. Empty disables alerts.
+    founder_notify_email: str = ""
 
     # Auth / sessions
     jwt_secret: str = "change-me-in-production"

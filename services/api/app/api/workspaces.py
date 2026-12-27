@@ -7,7 +7,7 @@ Day 2 changes:
 """
 import re
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from app.models import Workspace
 from app.models.user import User
 from app.models.workspace import BUSINESS, PENDING, WorkspaceOwner, ChatSession, Booking, KnowledgeDocument
 from app.services.calendly import build_authorize_url
+from app.services.founder_notify import enqueue_founder_signup_alert
 from app.services.master_calendar import cancel_mirrored_master_event, cancel_staff_calendar_event
 
 
@@ -114,6 +115,7 @@ def _workspace_response(workspace: Workspace, api_base: str) -> WorkspaceRespons
 @router.post("", response_model=WorkspaceResponse)
 async def create_workspace(
     payload: WorkspaceCreate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
     user_id: str | None = Depends(get_current_user_optional),
@@ -191,6 +193,7 @@ async def create_workspace(
 
     await db.commit()
     await db.refresh(workspace)
+    enqueue_founder_signup_alert(background_tasks, workspace)
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
     await db.refresh(workspace, ["calendly_token"])
