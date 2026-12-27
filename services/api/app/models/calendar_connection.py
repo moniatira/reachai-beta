@@ -21,7 +21,7 @@ def uuid_str() -> str:
     return str(uuid.uuid4())
 
 
-VALID_PROVIDERS = {"calendly", "google", "outlook"}
+VALID_PROVIDERS = {"calendly", "google", "outlook", "internal"}
 
 
 class CalendarConnection(Base):
@@ -59,6 +59,11 @@ class CalendarConnection(Base):
 
     # Human-readable label for the staff member this calendar belongs to (e.g. "Aisha")
     staff_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    staff_member_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("staff_members.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    is_master: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    external_calendar_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

@@ -9,6 +9,7 @@ from app.core.db import get_db
 from app.models import ChatSession, Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.claude import chat_turn
+from app.services.staff_scheduling import workspace_has_active_staff
 
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
@@ -51,6 +52,7 @@ async def chat(
         raise HTTPException(status_code=403, detail=blocked)
 
     if not is_demo_workspace(workspace):
+        has_staff = await workspace_has_active_staff(db, workspace.id)
         conn_result = await db.execute(
             select(CalendarConnection).where(
                 CalendarConnection.workspace_id == workspace.id,
@@ -61,7 +63,7 @@ async def chat(
         if not has_calendar:
             await db.refresh(workspace, ["calendly_token"])
             has_calendar = workspace.calendly_token is not None
-        if not has_calendar:
+        if not has_calendar and not has_staff:
             raise HTTPException(
                 status_code=400,
                 detail=f"{workspace.name} hasn't connected their calendar yet.",

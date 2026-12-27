@@ -28,11 +28,26 @@ from app.models import Workspace, Booking
 from app.models.workspace import KnowledgeDocument
 from app.prompts.booking import build_system_prompt
 from app.models.calendar_connection import CalendarConnection
+from app.models.staff import StaffMember
 from app.services.calendar.base import BookingRequest, CalendarSlot
 from app.services.calendar.registry import (
     get_all_providers_for_workspace,
     get_provider_by_connection_id,
     get_provider_for_workspace,
+)
+from app.services.master_calendar import (
+    cancel_mirrored_master_event,
+    cancel_staff_calendar_event,
+    mirror_booking_to_master,
+)
+from app.services.staff_scheduling import (
+    assign_staff_for_booking,
+    list_active_staff,
+    pooled_slots,
+    provider_for_staff,
+    resolve_staff_member,
+    staff_is_free,
+    workspace_has_active_staff,
 )
 
 
@@ -80,7 +95,11 @@ TOOLS: list[dict] = [
                 },
                 "staff_member_id": {
                     "type": "string",
-                    "description": "Connection ID from list_staff. Omit to get slots across all staff (each slot will include staff_name and staff_member_id).",
+                    "description": "Staff member ID from list_staff. Omit to get slots across all staff (each slot will include staff_name and staff_member_id).",
+                },
+                "staff_name": {
+                    "type": "string",
+                    "description": "Optional staff member name if the customer asked for a specific person.",
                 },
                 "start_date": {
                     "type": "string",
@@ -127,7 +146,11 @@ TOOLS: list[dict] = [
                 },
                 "staff_member_id": {
                     "type": "string",
-                    "description": "Connection ID of the staff member to book with (from list_staff or slot data). Required when multiple staff are available.",
+                    "description": "Staff member ID to book with (from list_staff or slot data). Omit to auto-assign using the workspace routing strategy.",
+                },
+                "staff_name": {
+                    "type": "string",
+                    "description": "Staff member name if the customer asked for a specific person.",
                 },
                 "cancel_booking_id": {
                     "type": "string",
@@ -172,6 +195,19 @@ async def _execute_tool(
         if tool_name == "list_staff":
             if is_demo_workspace(workspace):
                 return {"staff": [], "note": "Single calendar — no staff selection needed."}
+            active_staff = await list_active_staff(db, workspace.id)
+            if active_staff:
+                return {
+                    "staff": [
+                        {
+                            "staff_member_id": s.id,
+                            "name": s.name,
+                            "role": s.role,
+                            "provider": s.calendar_provider or "internal",
+                        }
+                        for s in active_staff
+                    ]
+                }
             result = await db.execute(
                 select(CalendarConnection).where(
                     CalendarConnection.workspace_id == workspace.id,
@@ -195,6 +231,10 @@ async def _execute_tool(
         if tool_name == "list_services":
             provider = await get_provider_for_workspace(workspace, db)
             if not provider:
+                active_staff = await list_active_staff(db, workspace.id)
+                if active_staff:
+                    provider = await provider_for_staff(db, workspace, active_staff[0])
+            if not provider:
                 return {"error": "No calendar connected for this workspace."}
             services = await provider.list_services()
             if not services:
@@ -214,6 +254,7 @@ async def _execute_tool(
         if tool_name == "find_available_slots":
             service_id = tool_input["service_id"]
             staff_member_id = tool_input.get("staff_member_id")
+            staff_name = tool_input.get("staff_name")
             start_raw = tool_input.get("start_date")
             days_ahead = tool_input.get("days_ahead", 7)
 
@@ -242,6 +283,41 @@ async def _execute_tool(
             def _fmt_slot(dt: datetime) -> str:
                 local = dt.astimezone(tz_obj) if tz_obj else dt
                 return local.strftime("%A, %B %d at %I:%M %p") + f" ({tz_label})"
+
+            has_staff = await workspace_has_active_staff(db, workspace.id)
+            if has_staff:
+                pooled = await pooled_slots(
+                    db,
+                    workspace,
+                    service_id,
+                    start,
+                    end,
+                    staff_member_id=staff_member_id,
+                    staff_name=staff_name,
+                    max_slots=10,
+                )
+                pooled = [s for s in pooled if s["start"] >= min_start]
+                if not pooled:
+                    return {
+                        "slots": [],
+                        "note": (
+                            f"No openings found in the next {days_ahead} days "
+                            f"(minimum 24h advance notice required). Try a wider range."
+                        ),
+                    }
+                return {
+                    "timezone": tz_label,
+                    "slots": [
+                        {
+                            "display_time": _fmt_slot(s["start"]),
+                            "start_time": s["start_time"],
+                            "end_time": s["end_time"],
+                            "staff_name": s.get("staff_name"),
+                            "staff_member_id": s.get("staff_member_id"),
+                        }
+                        for s in pooled
+                    ],
+                }
 
             if staff_member_id:
                 # Single staff member requested
@@ -283,6 +359,8 @@ async def _execute_tool(
                 # Multi-staff or single provider — aggregate across all connections
                 all_providers = await get_all_providers_for_workspace(workspace, db)
                 if not all_providers:
+                    if is_demo_workspace(workspace):
+                        return {"error": "No calendar connected for this workspace."}
                     return {"error": "No calendar connected for this workspace."}
 
                 combined = []
@@ -337,6 +415,7 @@ async def _execute_tool(
             duration_minutes = int(tool_input["duration_minutes"])
             cancel_booking_id = tool_input.get("cancel_booking_id")
             staff_member_id = tool_input.get("staff_member_id")
+            staff_name = tool_input.get("staff_name")
 
             try:
                 scheduled_for = datetime.fromisoformat(
@@ -356,12 +435,41 @@ async def _execute_tool(
             if cancel_booking_id:
                 old = await db.get(Booking, cancel_booking_id)
                 if old and old.workspace_id == workspace.id:
-                    await db.delete(old)
-                    logger.info("Deleted old booking %s for reschedule", cancel_booking_id)
+                    try:
+                        await cancel_staff_calendar_event(db, old)
+                        await cancel_mirrored_master_event(db, workspace, old)
+                    except Exception as exc:
+                        logger.warning("Could not cancel old booking calendars: %s", exc)
+                    old.status = "cancelled"
+                    logger.info("Cancelled old booking %s for reschedule", cancel_booking_id)
 
             # Resolve which staff member / provider to use
             booking_staff_name = None
-            if staff_member_id:
+            assigned_staff: StaffMember | None = None
+            booking_connection_id = staff_member_id
+            has_staff = await workspace_has_active_staff(db, workspace.id)
+            provider = None
+
+            if has_staff:
+                try:
+                    assigned_staff = await assign_staff_for_booking(
+                        db,
+                        workspace,
+                        scheduled_for,
+                        duration_minutes,
+                        service_id=service_id,
+                        staff_member_id=staff_member_id,
+                        staff_name=staff_name,
+                    )
+                except ValueError as exc:
+                    return {"error": str(exc)}
+                if assigned_staff:
+                    if not await staff_is_free(db, assigned_staff.id, scheduled_for, duration_minutes):
+                        return {"error": f"{assigned_staff.name} is already booked at that time"}
+                    booking_staff_name = assigned_staff.name
+                    booking_connection_id = assigned_staff.calendar_connection_id
+                    provider = await provider_for_staff(db, workspace, assigned_staff)
+            elif staff_member_id:
                 provider = await get_provider_by_connection_id(staff_member_id, db)
                 conn_result = await db.execute(
                     select(CalendarConnection).where(CalendarConnection.id == staff_member_id)
@@ -421,10 +529,13 @@ async def _execute_tool(
                 scheduled_for=scheduled_for,
                 duration_minutes=duration_minutes,
                 staff_name=booking_staff_name,
-                calendar_connection_id=staff_member_id,
+                calendar_connection_id=booking_connection_id,
+                staff_member_id=assigned_staff.id if assigned_staff else None,
+                status="confirmed",
             )
             db.add(booking)
             await db.flush()
+            await mirror_booking_to_master(db, workspace, booking, assigned_staff)
 
             # Reschedule URL for email: from Calendly API response, or service lookup for Google/Outlook
             chat_url = workspace.website_url or None
@@ -534,7 +645,7 @@ async def _execute_tool(
                     "customer_email": booking.customer_email,
                     "customer_phone": booking.customer_phone or "",
                     "staff_name": booking.staff_name or None,
-                    "staff_member_id": booking.calendar_connection_id or None,
+                    "staff_member_id": booking.staff_member_id or booking.calendar_connection_id or None,
                 }
             }
 

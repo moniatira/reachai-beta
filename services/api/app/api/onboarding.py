@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
+from app.core.directory import normalize_category, normalize_zip_codes
 from app.core.jwt_utils import get_current_user_id
 from app.models import Workspace
 from app.models.workspace import (
@@ -72,6 +73,10 @@ async def _unique_slug(db: AsyncSession, base: str) -> str:
 
 class OnboardingStartRequest(BaseModel):
     business_name: str = Field(..., min_length=2, max_length=200)
+    business_category: str | None = None
+    service_zip_codes: list[str] | str | None = None
+    service_radius_miles: int | None = Field(None, ge=0)
+    directory_opt_in: bool | None = None
 
 
 class OnboardingBusinessRequest(BaseModel):
@@ -80,6 +85,10 @@ class OnboardingBusinessRequest(BaseModel):
     slug: str | None = None
     industry: str | None = Field(None, max_length=80)
     website_url: HttpUrl | None = None
+    business_category: str | None = None
+    service_zip_codes: list[str] | str | None = None
+    service_radius_miles: int | None = Field(None, ge=0)
+    directory_opt_in: bool | None = None
 
     @field_validator("slug")
     @classmethod
@@ -161,6 +170,11 @@ async def start_onboarding(
     base_slug = _slugify(payload.business_name)
     final_slug = await _unique_slug(db, base_slug)
 
+    try:
+        zip_codes = normalize_zip_codes(payload.service_zip_codes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     workspace = Workspace(
         slug=final_slug,
         name=payload.business_name.strip(),
@@ -170,6 +184,10 @@ async def start_onboarding(
         active=True,
         onboarding_step=BUSINESS,
         trial_status=PENDING,
+        business_category=normalize_category(payload.business_category),
+        service_zip_codes=zip_codes,
+        service_radius_miles=payload.service_radius_miles,
+        directory_opt_in=bool(payload.directory_opt_in) if payload.directory_opt_in is not None else False,
     )
     db.add(workspace)
     await db.flush()
@@ -216,6 +234,17 @@ async def update_business(
 
     if payload.website_url is not None:
         workspace.website_url = str(payload.website_url)
+    if payload.business_category is not None:
+        workspace.business_category = normalize_category(payload.business_category)
+    if payload.service_zip_codes is not None:
+        try:
+            workspace.service_zip_codes = normalize_zip_codes(payload.service_zip_codes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    if payload.service_radius_miles is not None:
+        workspace.service_radius_miles = payload.service_radius_miles
+    if payload.directory_opt_in is not None:
+        workspace.directory_opt_in = payload.directory_opt_in
 
     if workspace.onboarding_step == NOT_STARTED:
         workspace.onboarding_step = BUSINESS
