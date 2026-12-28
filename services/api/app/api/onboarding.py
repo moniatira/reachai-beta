@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from app.models.workspace import (
 )
 from app.core.config import get_settings
 from app.models.user import User
+from app.services.founder_notify import enqueue_founder_signup_alert
 
 
 router = APIRouter(prefix="/v1/onboarding", tags=["onboarding"])
@@ -158,6 +159,7 @@ async def _load_owned_workspace(
 @router.post("/start", response_model=WorkspaceSummary)
 async def start_onboarding(
     payload: OnboardingStartRequest,
+    background_tasks: BackgroundTasks,
     user_id: str = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ):
@@ -195,6 +197,7 @@ async def start_onboarding(
     db.add(WorkspaceOwner(user_id=user.id, workspace_id=workspace.id, role="owner"))
     await db.commit()
     await db.refresh(workspace)
+    enqueue_founder_signup_alert(background_tasks, workspace)
 
     return WorkspaceSummary(
         id=workspace.id,

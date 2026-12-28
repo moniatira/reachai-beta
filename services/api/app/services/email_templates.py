@@ -4,6 +4,7 @@ Keep these simple — plain HTML, no frameworks. Render well in Gmail,
 Outlook, Apple Mail. Tested by sending to all three.
 """
 import base64
+import html as html_lib
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
 
@@ -310,3 +311,85 @@ def booking_confirmation_email(
     )
 
     return subject, html, text, ics.encode("utf-8")
+
+
+def founder_signup_email(
+    *,
+    workspace_name: str,
+    slug: str,
+    owner_email: str | None,
+    business_category: str | None,
+    service_zip_codes: list | None,
+    directory_opt_in: bool,
+    signed_up_at: str,
+) -> tuple[str, str, str]:
+    """Build the founder alert for a new workspace signup.
+
+    Returns (subject, html, text).
+    """
+    owner = owner_email or "—"
+    category = business_category or "—"
+    zips = ", ".join(str(z) for z in (service_zip_codes or [])) or "—"
+    opted_in = "yes" if directory_opt_in else "no"
+    subject = f"New ReachAI signup: {workspace_name}"
+    safe_name = html_lib.escape(workspace_name)
+    safe_slug = html_lib.escape(slug)
+    safe_owner = html_lib.escape(owner)
+    safe_category = html_lib.escape(category)
+    safe_zips = html_lib.escape(zips)
+    safe_opted_in = html_lib.escape(opted_in)
+    safe_signed_up_at = html_lib.escape(signed_up_at)
+
+    html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  body {{ margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #FAFAFC; color: #1A1F3D; }}
+  .wrap {{ max-width: 520px; margin: 0 auto; padding: 48px 24px; }}
+  .card {{ background: #FFFFFF; border: 1px solid #E5E5EE; border-radius: 14px; padding: 36px; }}
+  .logo {{ font-size: 18px; font-weight: 600; color: #1A1F3D; margin-bottom: 32px; letter-spacing: -0.02em; }}
+  .logo .mark {{ display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; background: #175A74; color: #FFFFFF; border-radius: 7px; font-weight: 700; margin-right: 6px; vertical-align: middle; font-size: 12px; }}
+  h1 {{ font-size: 22px; font-weight: 600; margin: 0 0 14px; color: #0A0E27; letter-spacing: -0.01em; }}
+  p {{ font-size: 15px; line-height: 1.6; color: #5F5E5A; margin: 0 0 18px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 14px; }}
+  td {{ padding: 8px 0; border-bottom: 1px solid #E5E5EE; vertical-align: top; }}
+  td.label {{ color: #888780; width: 42%; }}
+  td.value {{ color: #1A1F3D; font-weight: 500; }}
+  .footer {{ text-align: center; font-size: 12px; color: #888780; margin-top: 32px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="logo"><span class="mark">R</span>ReachAI</div>
+    <h1>New workspace signup</h1>
+    <p>A new ReachAI workspace just signed up.</p>
+    <table>
+      <tr><td class="label">Workspace</td><td class="value">{safe_name}</td></tr>
+      <tr><td class="label">Slug</td><td class="value">{safe_slug}</td></tr>
+      <tr><td class="label">Owner email</td><td class="value">{safe_owner}</td></tr>
+      <tr><td class="label">Business category</td><td class="value">{safe_category}</td></tr>
+      <tr><td class="label">Service zip codes</td><td class="value">{safe_zips}</td></tr>
+      <tr><td class="label">Directory opt-in</td><td class="value">{safe_opted_in}</td></tr>
+      <tr><td class="label">Signed up (UTC)</td><td class="value">{safe_signed_up_at}</td></tr>
+    </table>
+  </div>
+  <div class="footer">© ReachAI · Founder signup alert</div>
+</div>
+</body>
+</html>"""
+
+    text = f"""New ReachAI signup
+
+Workspace: {workspace_name}
+Slug: {slug}
+Owner email: {owner}
+Business category: {category}
+Service zip codes: {zips}
+Directory opt-in: {opted_in}
+Signed up (UTC): {signed_up_at}
+
+— ReachAI
+"""
+    return subject, html, text
