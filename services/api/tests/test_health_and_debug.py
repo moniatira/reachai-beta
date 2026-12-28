@@ -7,7 +7,7 @@ def test_health_returns_minimal_status(client):
     data = response.json()
     assert data["status"] == "ok"
     assert data["service"] == "reachai-api"
-    assert "version" in data
+    assert "version" not in data
     assert "timestamp" in data
     assert "env_check" not in data
     blob = str(data).lower()
@@ -44,7 +44,7 @@ def test_debug_event_types_requires_admin(client):
 
 
 def test_assign_owner_requires_admin(client):
-    response = client.get(
+    response = client.post(
         "/v1/workspaces/demo-salon/assign-owner",
         params={"owner_email": "nobody@example.com"},
     )
@@ -52,7 +52,7 @@ def test_assign_owner_requires_admin(client):
 
 
 def test_clone_requires_admin(client):
-    response = client.get(
+    response = client.post(
         "/v1/workspaces/demo-salon/clone",
         params={"to": "other-salon"},
     )
@@ -62,16 +62,16 @@ def test_clone_requires_admin(client):
 def test_debug_routes_disabled_in_production_by_default():
     from app.core.config import Settings
 
-    settings = Settings(
-        anthropic_api_key="x",
-        environment="production",
-        debug_endpoints_enabled=None,
-    )
+    strong = {
+        "anthropic_api_key": "x",
+        "environment": "production",
+        "admin_api_key": "prod-admin-key-16",
+        "jwt_secret": "prod-jwt-secret-16",
+        "session_secret_key": "prod-session-secret",
+        "allowed_origins": "https://reachaiapp.com",
+    }
+    settings = Settings(**strong, debug_endpoints_enabled=None)
     assert settings.debug_routes_enabled is False
 
-    enabled = Settings(
-        anthropic_api_key="x",
-        environment="production",
-        debug_endpoints_enabled=True,
-    )
+    enabled = Settings(**strong, debug_endpoints_enabled=True)
     assert enabled.debug_routes_enabled is True

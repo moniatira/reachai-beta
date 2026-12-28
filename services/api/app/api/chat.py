@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import is_demo_workspace, workspace_block_reason
 from app.core.db import get_db
+from app.core.rate_limit import enforce_rate_limit
 from app.models import ChatSession, Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.claude import chat_turn
@@ -13,6 +14,8 @@ from app.services.staff_scheduling import workspace_has_active_staff
 
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
+
+MAX_CHAT_HISTORY_MESSAGES = 40
 
 
 class ChatRequest(BaseModel):
@@ -36,6 +39,7 @@ async def chat(
     db: AsyncSession = Depends(get_db),
 ):
     """Handle one customer message and return the assistant's reply."""
+    enforce_rate_limit(request, "chat")
     result = await db.execute(
         select(Workspace).where(
             Workspace.slug == payload.workspace_slug,
@@ -86,16 +90,18 @@ async def chat(
 
     await db.flush()
 
+    history = list(session.messages or [])[-MAX_CHAT_HISTORY_MESSAGES:]
+
     try:
         reply, updated_messages, meta = await chat_turn(
-            db, workspace, session.id, session.messages, payload.message,
+            db, workspace, session.id, history, payload.message,
             user_timezone=payload.timezone,
         )
-    except Exception as e:
+    except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Chat failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Chat failed")
 
-    session.messages = updated_messages
+    session.messages = updated_messages[-MAX_CHAT_HISTORY_MESSAGES:]
     if meta.get("booked"):
         session.booked = True
     if meta.get("customer_name"):

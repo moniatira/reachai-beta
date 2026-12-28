@@ -3,8 +3,8 @@
 GET /v1/workspaces/{slug}/reports/appointments   → PDF of all bookings
 GET /v1/workspaces/{slug}/reports/conversations  → PDF of all chat sessions
 
-Both endpoints accept `token` as a query param as an alternative to the
-Authorization: Bearer header (needed for browser download links).
+Both endpoints accept Authorization: Bearer <session_jwt>. A `token` query
+param is still accepted as a fallback for older download links.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from fpdf import FPDF
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.admin_auth import admin_key_matches
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional, decode_token, AuthError
 from app.models import Workspace
@@ -131,13 +131,11 @@ async def _resolve_user(token_param, user_id_from_header):
 
 
 async def _load_workspace_owner_or_admin(slug, db, x_admin_key, user_id):
-    settings = get_settings()
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         raise HTTPException(404, "Workspace not found")
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
-    if is_admin:
+    if admin_key_matches(x_admin_key):
         return workspace
     if not user_id:
         raise HTTPException(401, "Admin key or user session required")

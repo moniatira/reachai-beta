@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.html_safety import escape_html, safe_email_href
+from app.core.rate_limit import enforce_rate_limit
 from app.core.jwt_utils import (
     MAGIC_LINK_EXPIRY_MINUTES,
     create_magic_token,
@@ -63,6 +65,7 @@ async def request_magic_link(
     this prevents user enumeration attacks. The email won't actually
     arrive if Resend rejects the address, but the caller can't tell.
     """
+    enforce_rate_limit(request, "auth_request_link")
     email = payload.email.lower().strip()
 
     # Find or create user. We create users on first request — this is the
@@ -103,7 +106,7 @@ async def request_magic_link(
         # Don't reveal the failure to the caller — same response regardless
         # In dev mode, log the URL so testing is possible
         if settings.environment == "development":
-            logger.info("DEV ONLY — magic link: %s", magic_url)
+            logger.info("DEV ONLY — magic link issued for %s", email)
 
     return RequestLinkResponse(
         ok=True,
@@ -113,6 +116,7 @@ async def request_magic_link(
 
 @router.get("/verify-link", response_class=HTMLResponse)
 async def verify_magic_link(
+    request: Request,
     token: str = Query(..., description="Magic link token from email"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -122,6 +126,8 @@ async def verify_magic_link(
     1. Stores the session JWT in localStorage
     2. Redirects to the app dashboard or onboarding wizard
     """
+    enforce_rate_limit(request, "auth_verify_link")
+
     # Decode and validate magic token
     try:
         payload = decode_token(token, expected_type="magic")
@@ -130,25 +136,33 @@ async def verify_magic_link(
 
     email = payload["email"]
     token_hash = _hash_token(token)
+    now = datetime.now(timezone.utc)
 
-    # Look up the magic link record
-    result = await db.execute(
-        select(MagicLink).where(MagicLink.token_hash == token_hash)
-    )
-    magic_record = result.scalar_one_or_none()
+    from sqlalchemy import update
 
-    if not magic_record:
-        return HTMLResponse(_error_page("This link is invalid or has been tampered with."), status_code=400)
-
-    if magic_record.used:
-        return HTMLResponse(
-            _error_page("This link has already been used. Request a new one to sign in."),
-            status_code=400,
+    consumed = await db.execute(
+        update(MagicLink)
+        .where(
+            MagicLink.token_hash == token_hash,
+            MagicLink.used.is_(False),
+            MagicLink.expires_at > now,
+            MagicLink.email == email,
         )
-
-    # Mark used (single-use enforcement)
-    magic_record.used = True
-    magic_record.used_at = datetime.now(timezone.utc)
+        .values(used=True, used_at=now)
+        .returning(MagicLink.id)
+    )
+    consumed_id = consumed.scalar_one_or_none()
+    if not consumed_id:
+        existing = await db.execute(
+            select(MagicLink).where(MagicLink.token_hash == token_hash)
+        )
+        magic_record = existing.scalar_one_or_none()
+        if magic_record and magic_record.used:
+            return HTMLResponse(
+                _error_page("This link has already been used. Request a new one to sign in."),
+                status_code=400,
+            )
+        return HTMLResponse(_error_page("This link is invalid or has been tampered with."), status_code=400)
 
     # Find the user (created during request-link step)
     result = await db.execute(select(User).where(User.email == email))
@@ -215,7 +229,9 @@ async def logout():
 
 def _success_page(session_token: str) -> str:
     """Renders a page that captures the session token and redirects to the app."""
-    redirect = settings.app_base_url
+    redirect = safe_email_href(settings.app_base_url) or "http://localhost:8000"
+    safe_redirect = escape_html(redirect)
+    safe_token = escape_html(session_token)
     return f"""<!DOCTYPE html>
 <html>
 <head>
@@ -236,15 +252,15 @@ p{{color:#5F5E5A;font-size:15px;line-height:1.6;margin:0 0 18px}}
   <div class="check">✓</div>
   <h1>You're signed in.</h1>
   <p>Redirecting you to ReachAI…</p>
-  <a class="btn" href="{redirect}" id="continue">Continue →</a>
+  <a class="btn" href="{safe_redirect}" id="continue">Continue →</a>
   <div class="brand">R∙ ReachAI</div>
 </div>
 <script>
 try {{
-  localStorage.setItem('reachai_session', '{session_token}');
+  localStorage.setItem('reachai_session', '{safe_token}');
 }} catch (e) {{}}
 setTimeout(function() {{
-  window.location.href = '{redirect}#session={session_token}';
+  window.location.href = '{safe_redirect}#session={safe_token}';
 }}, 800);
 </script>
 </body>
@@ -269,8 +285,8 @@ p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 18px}}
 <body>
 <div class="card">
   <h1>Couldn't sign you in</h1>
-  <p>{message}</p>
-  <a class="btn" href="{settings.app_base_url}">← Back to ReachAI</a>
+  <p>{escape_html(message)}</p>
+  <a class="btn" href="{escape_html(safe_email_href(settings.app_base_url) or 'http://localhost:8000')}">← Back to ReachAI</a>
   <div class="brand">R∙ ReachAI</div>
 </div>
 </body>

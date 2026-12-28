@@ -106,7 +106,9 @@ async def provider_for_staff(
     if is_demo_workspace(workspace):
         return DemoCalendarProvider(db=db, workspace_id=workspace.id)
     if staff.calendar_connection_id:
-        provider = await get_provider_by_connection_id(staff.calendar_connection_id, db)
+        provider = await get_provider_by_connection_id(
+            staff.calendar_connection_id, db, workspace.id
+        )
         if provider:
             return provider
     return InternalCalendarProvider(db=db, workspace=workspace, staff=staff)
@@ -225,11 +227,13 @@ async def _legacy_slots(
     max_slots: int,
 ) -> list[dict[str, Any]]:
     if staff_member_id:
-        provider = await get_provider_by_connection_id(staff_member_id, db)
+        provider = await get_provider_by_connection_id(staff_member_id, db, workspace.id)
         if not provider:
             return []
         slots = await provider.find_available_slots(service_id, start, end, max_slots=max_slots)
         conn = await db.get(CalendarConnection, staff_member_id)
+        if conn and conn.workspace_id != workspace.id:
+            return []
         staff_label = (conn.staff_name or conn.account_email) if conn else None
         return [
             {

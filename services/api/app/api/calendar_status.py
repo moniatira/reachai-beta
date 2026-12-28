@@ -13,9 +13,11 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin_auth import admin_key_matches
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional
+from app.core.oauth_connect import build_connect_url
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.models.workspace import WorkspaceOwner, CalendlyToken
@@ -32,14 +34,12 @@ router = APIRouter(prefix="/v1/calendar", tags=["calendar"])
 async def _load_workspace_owner_or_admin(
     slug: str, db: AsyncSession, x_admin_key: str | None, user_id: str | None
 ) -> Workspace:
-    settings = get_settings()
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         raise HTTPException(404, "Workspace not found")
 
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
-    if is_admin:
+    if admin_key_matches(x_admin_key):
         return workspace
 
     if not user_id:
@@ -104,7 +104,12 @@ async def calendar_status(
             staff_name=conn.staff_name,
             is_primary=(conn.provider == workspace.primary_calendar_provider),
             healthy=healthy,
-            connect_url=f"{api_base}/v1/{conn.provider}/connect/{slug}",
+            connect_url=build_connect_url(
+                api_base=api_base,
+                provider=conn.provider,
+                slug=slug,
+                user_id=user_id,
+            ),
             disconnect_url=f"{api_base}/v1/calendar/{slug}/connection/{conn.id}",
         ))
 
@@ -257,7 +262,7 @@ async def debug_event_types(
     settings = get_settings()
     if not settings.debug_routes_enabled:
         raise HTTPException(404, "Not found")
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(403, "Admin key required")
 
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))

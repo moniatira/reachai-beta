@@ -257,6 +257,10 @@ async def _execute_tool(
             staff_name = tool_input.get("staff_name")
             start_raw = tool_input.get("start_date")
             days_ahead = tool_input.get("days_ahead", 7)
+            try:
+                days_ahead = max(1, min(int(days_ahead), 31))
+            except (TypeError, ValueError):
+                days_ahead = 7
 
             now = datetime.now(timezone.utc)
             min_start = now + timedelta(hours=MIN_ADVANCE_HOURS)
@@ -321,7 +325,9 @@ async def _execute_tool(
 
             if staff_member_id:
                 # Single staff member requested
-                provider = await get_provider_by_connection_id(staff_member_id, db)
+                provider = await get_provider_by_connection_id(
+                    staff_member_id, db, workspace.id
+                )
                 if not provider:
                     return {"error": f"Staff member {staff_member_id} not found or disconnected."}
                 slots = await provider.find_available_slots(service_id, start, end, max_slots=10)
@@ -329,7 +335,10 @@ async def _execute_tool(
 
                 # Look up the staff name for display
                 conn_result = await db.execute(
-                    select(CalendarConnection).where(CalendarConnection.id == staff_member_id)
+                    select(CalendarConnection).where(
+                        CalendarConnection.id == staff_member_id,
+                        CalendarConnection.workspace_id == workspace.id,
+                    )
                 )
                 conn = conn_result.scalar_one_or_none()
                 staff_label = (conn.staff_name or conn.account_email) if conn else None
@@ -470,9 +479,14 @@ async def _execute_tool(
                     booking_connection_id = assigned_staff.calendar_connection_id
                     provider = await provider_for_staff(db, workspace, assigned_staff)
             elif staff_member_id:
-                provider = await get_provider_by_connection_id(staff_member_id, db)
+                provider = await get_provider_by_connection_id(
+                    staff_member_id, db, workspace.id
+                )
                 conn_result = await db.execute(
-                    select(CalendarConnection).where(CalendarConnection.id == staff_member_id)
+                    select(CalendarConnection).where(
+                        CalendarConnection.id == staff_member_id,
+                        CalendarConnection.workspace_id == workspace.id,
+                    )
                 )
                 conn = conn_result.scalar_one_or_none()
                 if conn:

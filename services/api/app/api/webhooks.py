@@ -14,7 +14,9 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.security import decrypt_secret
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.models.workspace import Booking
@@ -32,6 +35,10 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 router = APIRouter(prefix="/v1/webhooks", tags=["webhooks"])
+
+
+WEBHOOK_MAX_SKEW_SECONDS = 300
+CALENDLY_API_HOST = "api.calendly.com"
 
 
 def _verify_signature(raw_body: bytes, sig_header: str | None, signing_key: str) -> bool:
@@ -46,6 +53,9 @@ def _verify_signature(raw_body: bytes, sig_header: str | None, signing_key: str)
         parts = dict(p.split("=", 1) for p in sig_header.split(","))
         timestamp = parts["t"]
         expected_sig = parts["v1"]
+        ts = int(timestamp)
+        if abs(int(time.time()) - ts) > WEBHOOK_MAX_SKEW_SECONDS:
+            return False
         msg = f"{timestamp}.{raw_body.decode('utf-8')}".encode()
         computed = hmac.new(signing_key.encode(), msg, hashlib.sha256).hexdigest()
         return hmac.compare_digest(computed, expected_sig)
@@ -53,8 +63,32 @@ def _verify_signature(raw_body: bytes, sig_header: str | None, signing_key: str)
         return False
 
 
+def _assert_calendly_event_uri(event_uri: str) -> str:
+    parsed = urlparse(event_uri)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != CALENDLY_API_HOST
+        or parsed.username
+        or parsed.password
+        or parsed.port not in (None, 443)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid event URI")
+    return event_uri
+
+
+def _connection_signing_key(connection: CalendarConnection | None) -> str:
+    if not connection:
+        return ""
+    meta = connection.connection_metadata or {}
+    encrypted = meta.get("webhook_signing_key_enc") or ""
+    if encrypted:
+        return decrypt_secret(encrypted)
+    return meta.get("webhook_signing_key", "") or ""
+
+
 async def _fetch_event_resource(access_token: str, event_uri: str) -> dict:
     """Fetch a Calendly scheduled_event resource by its full URI."""
+    _assert_calendly_event_uri(event_uri)
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(
             event_uri,
@@ -85,19 +119,16 @@ async def calendly_webhook(request: Request, db: AsyncSession = Depends(get_db))
     )
     connection = conn_result.scalars().first()
 
-    # Prefer the per-connection key stored at OAuth time; fall back to global env var
-    signing_key = ""
-    if connection:
-        signing_key = (connection.connection_metadata or {}).get("webhook_signing_key", "")
+    signing_key = _connection_signing_key(connection)
     if not signing_key:
         signing_key = settings.calendly_webhook_signing_key
 
-    if signing_key:
-        sig_header = request.headers.get("Calendly-Webhook-Signature")
-        if not _verify_signature(raw_body, sig_header, signing_key):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
-    else:
-        logger.warning("No signing key available for organizer %s — skipping verification", organizer_uri)
+    if not signing_key:
+        raise HTTPException(status_code=401, detail="Webhook signing key is not configured")
+
+    sig_header = request.headers.get("Calendly-Webhook-Signature")
+    if not _verify_signature(raw_body, sig_header, signing_key):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     event_name = payload.get("event")
     if event_name == "invitee.created":
@@ -124,6 +155,12 @@ async def _handle_invitee_created(
 
     if not customer_email or not event_uri:
         logger.warning("Calendly webhook: missing email or event URI — skipping")
+        return
+
+    try:
+        _assert_calendly_event_uri(event_uri)
+    except HTTPException:
+        logger.warning("Calendly webhook: rejected non-Calendly event URI")
         return
 
     if not connection:

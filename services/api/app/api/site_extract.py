@@ -17,9 +17,10 @@ from pydantic import BaseModel, HttpUrl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.admin_auth import admin_key_matches
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional
+from app.core.ssrf import UnsafeURLError, assert_public_http_url
 from app.models import Workspace
 from app.models.workspace import WorkspaceOwner
 from app.services.site_extractor import ExtractError, crawl_business_site
@@ -41,15 +42,12 @@ async def _load_workspace_with_auth(
     user_id: str | None,
 ) -> Workspace:
     """Load workspace, enforce admin OR owner access."""
-    settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
-
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         raise HTTPException(404, "Workspace not found")
 
-    if is_admin:
+    if admin_key_matches(x_admin_key):
         return workspace
 
     if not user_id:
@@ -85,6 +83,10 @@ async def extract_site_info(
             400,
             "No website URL provided. Pass website_url in body, or set workspace.website_url first.",
         )
+    try:
+        assert_public_http_url(target_url)
+    except UnsafeURLError as exc:
+        raise HTTPException(400, f"Crawl failed: {exc}")
 
     # If the request provided a URL, also update the workspace
     if payload.website_url:

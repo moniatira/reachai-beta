@@ -1,10 +1,18 @@
 """Calendly OAuth flow: SMB authorizes ReachAI to read their calendar."""
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
+from app.core.html_safety import escape_html
+from app.core.oauth_connect import (
+    load_oauth_state,
+    load_workspace_for_connect,
+    mint_oauth_state,
+    set_nonce_cookie,
+)
+from app.core.security import encrypt_token
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.core.config import get_settings
@@ -22,24 +30,43 @@ router = APIRouter(prefix="/v1/calendly", tags=["calendly"])
 
 
 @router.get("/connect/{slug}")
-async def connect_redirect(slug: str, db: AsyncSession = Depends(get_db)):
+async def connect_redirect(
+    slug: str,
+    request: Request,
+    ticket: str | None = Query(None, description="Short-lived connect ticket for browser redirects"),
+    db: AsyncSession = Depends(get_db),
+    x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
+):
     """Redirect to Calendly's OAuth authorize URL."""
-    result = await db.execute(select(Workspace).where(Workspace.slug == slug))
-    workspace = result.scalar_one_or_none()
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-    from fastapi.responses import RedirectResponse
-    return RedirectResponse(build_authorize_url(workspace.slug))
+    workspace = await load_workspace_for_connect(
+        slug=slug,
+        provider="calendly",
+        request=request,
+        db=db,
+        ticket=ticket,
+        x_admin_key=x_admin_key,
+    )
+    state, nonce = mint_oauth_state("calendly", {"slug": workspace.slug})
+    redirect = RedirectResponse(build_authorize_url(workspace.slug, state=state))
+    set_nonce_cookie(redirect, nonce)
+    return redirect
 
 
 @router.get("/callback", response_class=HTMLResponse)
 async def oauth_callback(
+    request: Request,
     code: str = Query(...),
-    state: str = Query(..., description="The workspace slug sent in the authorize URL"),
+    state: str = Query(..., description="Signed OAuth state"),
     db: AsyncSession = Depends(get_db),
 ):
     """Calendly redirects here after the SMB authorizes ReachAI."""
-    result = await db.execute(select(Workspace).where(Workspace.slug == state))
+    try:
+        state_data = load_oauth_state("calendly", state, request)
+    except HTTPException as exc:
+        return HTMLResponse(_error_page(str(exc.detail)), status_code=exc.status_code)
+
+    slug = state_data.get("slug")
+    result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         return HTMLResponse(_error_page("Workspace not found."), status_code=404)
@@ -51,16 +78,13 @@ async def oauth_callback(
         access_token = token_response["access_token"]
         calendly_token = await save_tokens(db, workspace, token_response)
 
-        # Fetch user info to get organization URI (needed for webhook registration)
         user_info = await get_current_user(access_token)
         org_uri = user_info.get("current_organization", "")
 
-        # Build webhook URL from our API base
         settings = get_settings()
         api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
         webhook_url = f"{api_base}/v1/webhooks/calendly"
 
-        # Register webhook subscription and capture signing key
         signing_key = await register_webhook_subscription(
             access_token=access_token,
             user_uri=calendly_token.calendly_user_uri,
@@ -70,11 +94,8 @@ async def oauth_callback(
 
         conn_meta = {"scheduling_url": calendly_token.scheduling_url}
         if signing_key:
-            conn_meta["webhook_signing_key"] = signing_key
+            conn_meta["webhook_signing_key_enc"] = encrypt_token(signing_key)
 
-        # Upsert: match on account_id (Calendly user URI) so the same account
-        # reconnecting updates in place; a different Calendly account creates
-        # a new connection for multi-staff support.
         conn_result = await db.execute(
             select(CalendarConnection).where(
                 CalendarConnection.workspace_id == workspace.id,
@@ -105,12 +126,10 @@ async def oauth_callback(
                 account_email=calendly_token.calendly_email,
                 account_id=calendly_token.calendly_user_uri,
                 connection_metadata=conn_meta,
-                # Calendly: use email as staff name until the owner sets a custom one
                 staff_name=calendly_token.calendly_email,
                 active=True,
             ))
 
-        # Set primary provider (first connection wins; can be changed from dashboard)
         if not workspace.primary_calendar_provider:
             workspace.primary_calendar_provider = "calendly"
 
@@ -141,7 +160,7 @@ p{{color:#5F5E5A;font-size:15px;line-height:1.6}}
 <div class="card">
   <div class="check">✓</div>
   <h1>Calendly connected!</h1>
-  <p>{name} is now linked to your ReachAI workspace. This window will close automatically.</p>
+  <p>{escape_html(name)} is now linked to your ReachAI workspace. This window will close automatically.</p>
   <div class="brand">R∙ ReachAI</div>
 </div>
 <script>setTimeout(function(){{window.close();}},1500);</script>
@@ -154,6 +173,6 @@ def _error_page(message: str) -> str:
 <style>body{{font-family:-apple-system,sans-serif;padding:48px;max-width:600px;margin:0 auto}}
 h1{{color:#A32D2D}}</style></head><body>
 <h1>Couldn't connect Calendly</h1>
-<p>{message}</p>
+<p>{escape_html(message)}</p>
 <p><a href="javascript:history.back()">← Try again</a></p>
 </body></html>"""

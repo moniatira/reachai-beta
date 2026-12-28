@@ -8,6 +8,8 @@ import html as html_lib
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
 
+from app.core.html_safety import safe_email_href
+
 
 def magic_link_email(magic_url: str, is_new_user: bool = False) -> tuple[str, str, str]:
     """Build the magic link email.
@@ -15,6 +17,7 @@ def magic_link_email(magic_url: str, is_new_user: bool = False) -> tuple[str, st
     Returns (subject, html, text) tuple.
     """
     subject = "Sign in to ReachAI" if not is_new_user else "Welcome to ReachAI — confirm your email"
+    safe_url = html_lib.escape(safe_email_href(magic_url) or "")
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -40,10 +43,10 @@ def magic_link_email(magic_url: str, is_new_user: bool = False) -> tuple[str, st
     <div class="logo"><span class="mark">R</span>ReachAI</div>
     <h1>{"Welcome — confirm your email" if is_new_user else "Sign in to ReachAI"}</h1>
     <p>{"Click the button below to confirm your email and start setting up your AI booking assistant." if is_new_user else "Click the button below to sign in to your ReachAI account."}</p>
-    <p><a class="btn" href="{magic_url}">Sign in to ReachAI →</a></p>
+    <p><a class="btn" href="{safe_url}">Sign in to ReachAI →</a></p>
     <p class="small">This link expires in 15 minutes and can only be used once. If you didn't request it, ignore this email — no action needed.</p>
     <p class="small">Button not working? Copy and paste this URL into your browser:</p>
-    <div class="fallback">{magic_url}</div>
+    <div class="fallback">{safe_url}</div>
   </div>
   <div class="footer">© ReachAI · The self-serve AI front desk for SMBs</div>
 </div>
@@ -157,12 +160,20 @@ def booking_confirmation_email(
         time_display = f"{local_str} ({utc_str})"
 
     loc = location_info or {}
-    join_url = loc.get("join_url")
+    join_url = safe_email_href(loc.get("join_url"))
     loc_label = loc.get("label", "")
     loc_icon = loc.get("icon", "📍")
     ics_location = loc.get("ics_location", "")
     is_video = loc.get("is_video", False)
     is_phone = loc.get("is_phone", False)
+    chat_url = safe_email_href(chat_url)
+    reschedule_url = safe_email_href(reschedule_url)
+    safe_customer = html_lib.escape(customer_name)
+    safe_service = html_lib.escape(service_name)
+    safe_business = html_lib.escape(business_name)
+    safe_loc_label = html_lib.escape(loc_label)
+    safe_loc_icon = html_lib.escape(loc_icon)
+    safe_time = html_lib.escape(time_display)
 
     # Build join button label based on location type
     if join_url:
@@ -175,7 +186,7 @@ def booking_confirmation_email(
             "gotomeeting_conference": "Join GoToMeeting →",
         }
         join_btn_label = btn_labels.get(raw_type, "Join meeting →")
-        join_btn_html = f'<p><a class="btn" href="{join_url}" style="background:#0F6E56">{join_btn_label}</a></p>'
+        join_btn_html = f'<p><a class="btn" href="{html_lib.escape(join_url)}" style="background:#0F6E56">{html_lib.escape(join_btn_label)}</a></p>'
     else:
         join_btn_html = ""
 
@@ -183,18 +194,18 @@ def booking_confirmation_email(
     if is_video and join_url:
         expect_text = "A link to join the video call is above. The .ics calendar invite below also contains the meeting link."
     elif is_phone:
-        expect_text = f"You'll receive a call at the number you provided: {loc_label}."
+        expect_text = f"You'll receive a call at the number you provided: {safe_loc_label}."
     elif loc.get("is_physical"):
-        expect_text = f"Your appointment is in person at: {loc_label}."
+        expect_text = f"Your appointment is in person at: {safe_loc_label}."
     else:
         expect_text = "A calendar invite (.ics) is attached — open it to add this appointment to your calendar."
 
     # Build reschedule buttons HTML
     reschedule_btns = []
     if chat_url:
-        reschedule_btns.append(f'<a class="reschedule-btn" href="{chat_url}">💬 Chat to reschedule</a>')
+        reschedule_btns.append(f'<a class="reschedule-btn" href="{html_lib.escape(chat_url)}">💬 Chat to reschedule</a>')
     if reschedule_url:
-        reschedule_btns.append(f'<a class="reschedule-btn" href="{reschedule_url}">📅 Pick a new time directly</a>')
+        reschedule_btns.append(f'<a class="reschedule-btn" href="{html_lib.escape(reschedule_url)}">📅 Pick a new time directly</a>')
     if reschedule_btns:
         reschedule_section = (
             '<div class="reschedule"><h3>Need to reschedule?</h3>'
@@ -265,19 +276,19 @@ def booking_confirmation_email(
 <div class="wrap"><div class="card">
   <div class="logo"><span class="mark">R</span>ReachAI</div>
   <h1>&#10003; Your appointment is confirmed</h1>
-  <p>Hi {customer_name}, you're all set! Here are your details:</p>
+  <p>Hi {safe_customer}, you're all set! Here are your details:</p>
   <div class="box">
     <div class="label">Service</div>
-    <div class="val">{service_name}</div>
+    <div class="val">{safe_service}</div>
     <div class="label" style="margin-top:14px">Date &amp; Time</div>
-    <div class="val">{time_display}</div>
+    <div class="val">{safe_time}</div>
     <div class="sub">Duration: {duration_minutes} minutes</div>
-    {f'<div class="label" style="margin-top:14px">Location</div><div class="val">{loc_icon} {loc_label}</div>' if loc_label else ""}
+    {f'<div class="label" style="margin-top:14px">Location</div><div class="val">{safe_loc_icon} {safe_loc_label}</div>' if loc_label else ""}
   </div>
   {join_btn_html}
   <p>{expect_text}</p>
   {reschedule_section}
-  <p class="small">Questions? Reply to this email or contact {business_name} directly.</p>
+  <p class="small">Questions? Reply to this email or contact {safe_business} directly.</p>
 </div>
 <div class="footer">&#169; ReachAI &middot; The AI front desk for SMBs</div>
 </div>

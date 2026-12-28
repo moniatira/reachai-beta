@@ -10,16 +10,16 @@ from __future__ import annotations
 import io
 import logging
 
-import httpx
 from bs4 import BeautifulSoup
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.admin_auth import admin_key_matches
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional
+from app.core.ssrf import UnsafeURLError, fetch_public_url
 from app.models import Workspace, KnowledgeDocument
 from app.models.workspace import WorkspaceOwner
 
@@ -27,19 +27,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/workspaces", tags=["knowledge"])
 
 MAX_CHARS = 20_000
+MAX_UPLOAD_BYTES = 2_000_000
 
 
 async def _load_workspace_owner_or_admin(
     slug: str, db: AsyncSession, x_admin_key: str | None, user_id: str | None
 ) -> Workspace:
-    settings = get_settings()
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         raise HTTPException(404, "Workspace not found")
 
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
-    if is_admin:
+    if admin_key_matches(x_admin_key):
         return workspace
 
     if not user_id:
@@ -110,14 +109,20 @@ async def add_url(
     workspace = await _load_workspace_owner_or_admin(slug, db, x_admin_key, user_id)
 
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-            resp = await client.get(payload.url, headers={"User-Agent": "ReachAI/1.0 (+https://reachai.co)"})
-            resp.raise_for_status()
-            html = resp.text
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(400, f"Failed to fetch URL: HTTP {e.response.status_code}")
-    except Exception as e:
+        resp = await fetch_public_url(
+            payload.url,
+            timeout=15,
+            headers={"User-Agent": "ReachAI/1.0 (+https://reachai.co)"},
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(400, f"Failed to fetch URL: HTTP {resp.status_code}")
+        html = resp.text
+    except UnsafeURLError as e:
         raise HTTPException(400, f"Failed to fetch URL: {e}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "Failed to fetch URL")
 
     soup = BeautifulSoup(html, "lxml")
     text = soup.get_text(separator="\n", strip=True)
@@ -155,6 +160,8 @@ async def upload_file(
     workspace = await _load_workspace_owner_or_admin(slug, db, x_admin_key, user_id)
 
     raw = await file.read()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(400, "File is too large")
     filename = file.filename or "upload"
 
     if filename.lower().endswith(".pdf") or file.content_type == "application/pdf":

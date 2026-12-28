@@ -77,28 +77,33 @@ async def get_provider_for_workspace(
 
 
 async def get_provider_by_connection_id(
-    connection_id: str, db: AsyncSession
+    connection_id: str, db: AsyncSession, workspace_id: str
 ) -> CalendarProvider | None:
     """Return the provider for a specific CalendarConnection ID.
 
     Used when booking with a specific staff member — the connection_id
     comes from list_staff / find_available_slots slot metadata.
+    Lookups are always scoped to workspace_id.
     """
     settings = get_settings()
+    ws_result = await db.execute(select(Workspace).where(Workspace.id == workspace_id))
+    workspace = ws_result.scalar_one_or_none()
+    if connection_id == "demo-calendar":
+        if workspace and is_demo_workspace(workspace):
+            return _demo_provider(workspace, db)
+        return None
+
     result = await db.execute(
         select(CalendarConnection).where(
             CalendarConnection.id == connection_id,
+            CalendarConnection.workspace_id == workspace_id,
             CalendarConnection.active.is_(True),
         )
     )
     connection = result.scalar_one_or_none()
-    if connection_id == "demo-calendar":
-        return DemoCalendarProvider(db=db)
     if not connection:
         return None
 
-    ws_result = await db.execute(select(Workspace).where(Workspace.id == connection.workspace_id))
-    workspace = ws_result.scalar_one_or_none()
     if workspace and is_demo_workspace(workspace):
         return _demo_provider(workspace, db)
 

@@ -166,7 +166,9 @@ async def mirror_booking_to_master(
         return None
 
     try:
-        provider = await get_provider_by_connection_id(master_connection_id, db)
+        provider = await get_provider_by_connection_id(
+            master_connection_id, db, workspace.id
+        )
         if not provider:
             return None
         start = _aware(booking.scheduled_for)
@@ -209,7 +211,7 @@ async def cancel_mirrored_master_event(
         return False
     try:
         provider = await get_provider_by_connection_id(
-            workspace.master_calendar_connection_id, db
+            workspace.master_calendar_connection_id, db, workspace.id
         )
         if not provider:
             return False
@@ -229,7 +231,7 @@ async def cancel_staff_calendar_event(
     try:
         if booking.calendar_connection_id:
             provider = await get_provider_by_connection_id(
-                booking.calendar_connection_id, db
+                booking.calendar_connection_id, db, booking.workspace_id
             )
         else:
             provider = None
