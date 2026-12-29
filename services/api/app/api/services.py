@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.admin_auth import admin_key_matches
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional
 from app.models import Workspace
@@ -29,14 +29,12 @@ router = APIRouter(prefix="/v1/workspaces", tags=["services"])
 async def _load_workspace_owner_or_admin(
     slug: str, db: AsyncSession, x_admin_key: str | None, user_id: str | None
 ) -> Workspace:
-    settings = get_settings()
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
         raise HTTPException(404, "Workspace not found")
 
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
-    if is_admin:
+    if admin_key_matches(x_admin_key):
         return workspace
 
     if not user_id:

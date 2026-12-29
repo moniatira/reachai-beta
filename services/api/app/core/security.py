@@ -4,6 +4,7 @@ import hashlib
 from cryptography.fernet import Fernet
 from fastapi import Header, HTTPException, status
 
+from app.core.admin_auth import admin_key_matches
 from app.core.config import get_settings
 
 
@@ -31,8 +32,18 @@ def decrypt_token(ciphertext: str) -> str:
 
 def require_admin(x_admin_key: str = Header(None, alias="X-Admin-Key")) -> None:
     """Reject the request unless the admin API key is present and valid."""
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing admin key",
         )
+
+
+def decrypt_secret(value: str | None) -> str:
+    """Decrypt a Fernet value, falling back to legacy plaintext."""
+    if not value:
+        return ""
+    try:
+        return decrypt_token(value)
+    except Exception:
+        return value

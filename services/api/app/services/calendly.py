@@ -23,13 +23,17 @@ class CalendlyError(Exception):
     pass
 
 
-def build_authorize_url(workspace_slug: str) -> str:
-    """URL the SMB clicks to authorize ReachAI to use their Calendly."""
+def build_authorize_url(workspace_slug: str, state: str | None = None) -> str:
+    """URL the SMB clicks to authorize ReachAI to use their Calendly.
+
+    `state` should be a signed OAuth state blob. The slug argument is kept for
+    backward-compatible call sites that have not yet minted state.
+    """
     params = {
         "client_id": settings.calendly_client_id,
         "response_type": "code",
         "redirect_uri": settings.calendly_redirect_uri,
-        "state": workspace_slug,
+        "state": state or workspace_slug,
     }
     return f"{settings.calendly_oauth_base}/oauth/authorize?{urlencode(params)}"
 

@@ -6,19 +6,24 @@ GET  /v1/outlook/callback          → handles OAuth callback, saves tokens
 from __future__ import annotations
 
 import logging
-import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.html_safety import escape_html
+from app.core.oauth_connect import (
+    load_oauth_state,
+    load_workspace_for_connect,
+    mint_oauth_state,
+    set_nonce_cookie,
+)
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.calendar.outlook_provider import OUTLOOK_SCOPES, OUTLOOK_TOKEN_URL_TEMPLATE
@@ -33,32 +38,35 @@ router = APIRouter(prefix="/v1/outlook", tags=["outlook_oauth"])
 OUTLOOK_AUTH_URL_TEMPLATE = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
 
 
-def _state_serializer():
-    settings = get_settings()
-    return URLSafeTimedSerializer(settings.session_secret_key, salt="outlook-oauth")
-
-
 @router.get("/connect/{slug}")
 async def outlook_connect(
     slug: str,
+    request: Request,
     staff_name: str | None = Query(None, description="Name of the staff member this calendar belongs to"),
     staff_id: str | None = Query(None, description="Staff member ID to attach this calendar to"),
+    ticket: str | None = Query(None, description="Short-lived connect ticket for browser redirects"),
     db: AsyncSession = Depends(get_db),
+    x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
 ):
     """Start the Outlook OAuth flow."""
     settings = get_settings()
     if not settings.outlook_client_id:
         raise HTTPException(503, "Outlook OAuth not configured on server")
 
-    result = await db.execute(select(Workspace).where(Workspace.slug == slug))
-    workspace = result.scalar_one_or_none()
-    if not workspace:
-        raise HTTPException(404, "Workspace not found")
+    workspace = await load_workspace_for_connect(
+        slug=slug,
+        provider="outlook",
+        request=request,
+        db=db,
+        ticket=ticket,
+        x_admin_key=x_admin_key,
+    )
 
     tenant = settings.outlook_tenant_id or "common"
-    serializer = _state_serializer()
-    nonce = secrets.token_urlsafe(16)
-    state = serializer.dumps({"slug": slug, "nonce": nonce, "staff_name": staff_name, "staff_id": staff_id})
+    state, nonce = mint_oauth_state(
+        "outlook",
+        {"slug": workspace.slug, "staff_name": staff_name, "staff_id": staff_id},
+    )
 
     params = {
         "client_id": settings.outlook_client_id,
@@ -70,7 +78,9 @@ async def outlook_connect(
         "prompt": "consent",
     }
     auth_url = f"{OUTLOOK_AUTH_URL_TEMPLATE.format(tenant=tenant)}?{urlencode(params)}"
-    return RedirectResponse(auth_url)
+    redirect = RedirectResponse(auth_url)
+    set_nonce_cookie(redirect, nonce)
+    return redirect
 
 
 @router.get("/callback")
@@ -95,9 +105,9 @@ async def outlook_callback(
     tenant = settings.outlook_tenant_id or "common"
 
     try:
-        state_data = _state_serializer().loads(state, max_age=600)
-    except BadSignature:
-        return HTMLResponse(_error_page("Invalid or expired authorization state"), status_code=400)
+        state_data = load_oauth_state("outlook", state, request)
+    except HTTPException as exc:
+        return HTMLResponse(_error_page(str(exc.detail)), status_code=exc.status_code)
 
     slug = state_data["slug"]
     staff_name = state_data.get("staff_name")
@@ -208,7 +218,13 @@ async def outlook_callback(
 
 
 def _success_page(workspace_name: str, provider: str, account_email: str | None) -> str:
-    email_line = f"<p class='small'>Connected as <b>{account_email}</b></p>" if account_email else ""
+    safe_provider = escape_html(provider)
+    safe_name = escape_html(workspace_name)
+    email_line = (
+        f"<p class='small'>Connected as <b>{escape_html(account_email)}</b></p>"
+        if account_email
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>Connected · ReachAI</title>
 <style>
@@ -222,8 +238,8 @@ p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 12px}}
 </style></head>
 <body><div class="card">
 <div class="check">✓</div>
-<h1>{provider} connected!</h1>
-<p>{workspace_name} can now book appointments through {provider}.</p>
+<h1>{safe_provider} connected!</h1>
+<p>{safe_name} can now book appointments through {safe_provider}.</p>
 {email_line}
 <p class="small">You can close this window and return to your dashboard.</p>
 <div class="brand">R∙ ReachAI</div>
@@ -242,6 +258,6 @@ p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 18px}}
 </style></head>
 <body><div class="card">
 <h1>Couldn't connect Outlook</h1>
-<p>{message}</p>
+<p>{escape_html(message)}</p>
 <div class="brand">R∙ ReachAI</div>
 </div></body></html>"""

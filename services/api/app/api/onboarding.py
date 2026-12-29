@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.directory import normalize_category, normalize_zip_codes
+from app.core.html_safety import is_hex_color
 from app.core.jwt_utils import get_current_user_id
 from app.models import Workspace
 from app.models.workspace import (
@@ -107,6 +108,15 @@ class OnboardingAssistantRequest(BaseModel):
     greeting: str | None = Field(None, max_length=500)
     tone: str | None = Field(None, max_length=40)
     brand_primary: str | None = Field(None, max_length=20)
+
+    @field_validator("brand_primary")
+    @classmethod
+    def validate_brand_primary(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if not is_hex_color(value):
+            raise ValueError("brand_primary must be a hex color like #175A74")
+        return value
 
 
 class OnboardingCompleteRequest(BaseModel):

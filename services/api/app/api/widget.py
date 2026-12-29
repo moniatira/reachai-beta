@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import workspace_block_reason
 from app.core.branding import DEFAULT_BRAND_PRIMARY
+from app.core.html_safety import is_hex_color
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.models import Workspace
@@ -48,7 +49,7 @@ async def widget_js(slug: str, db: AsyncSession = Depends(get_db)):
         "workspaceName": workspace.name,
         "assistantName": workspace.assistant_name,
         "greeting": workspace.greeting,
-        "primaryColor": workspace.brand_primary or DEFAULT_BRAND_PRIMARY,
+        "primaryColor": workspace.brand_primary if is_hex_color(workspace.brand_primary) else DEFAULT_BRAND_PRIMARY,
         "apiBase": api_base,
         "logoUrl": workspace.logo_url,
     }
@@ -77,7 +78,7 @@ _INLINE_WIDGET_JS = r"""
   if (window.__REACHAI_LOADED__) return;
   window.__REACHAI_LOADED__ = true;
 
-  var primary = cfg.primaryColor || '#175A74';
+  var primary = /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(cfg.primaryColor || '') ? cfg.primaryColor : '#175A74';
   var sessionId = null;
   var userTimezone = (function(){
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch(e){ return null; }
@@ -130,15 +131,17 @@ _INLINE_WIDGET_JS = r"""
   var panel = document.createElement('div');
   panel.className = 'rai-panel';
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', cfg.workspaceName + ' chat');
+  panel.setAttribute('aria-label', (cfg.workspaceName || '') + ' chat');
 
-  var initials = cfg.assistantName.split(' ').map(function(p){return p[0]}).join('').slice(0, 2).toUpperCase();
+  var assistantName = cfg.assistantName || 'Assistant';
+  var workspaceName = cfg.workspaceName || '';
+  var initials = assistantName.split(' ').map(function(p){return p[0]}).join('').slice(0, 2).toUpperCase();
 
   panel.innerHTML = ''
     + '<div class="rai-header">'
-    +   '<div class="rai-avatar">' + initials + '</div>'
+    +   '<div class="rai-avatar"></div>'
     +   '<div class="rai-header-text">'
-    +     '<div class="rai-header-name">' + cfg.assistantName + ' · ' + cfg.workspaceName + '</div>'
+    +     '<div class="rai-header-name"></div>'
     +     '<div class="rai-header-sub">Usually replies in seconds</div>'
     +   '</div>'
     +   '<button class="rai-close" aria-label="Close chat">×</button>'
@@ -149,6 +152,8 @@ _INLINE_WIDGET_JS = r"""
     +   '<button class="rai-send" type="submit" aria-label="Send">→</button>'
     + '</form>'
     + '<div class="rai-footer">Powered by <a href="https://reachaiapp.com/?utm_source=widget&utm_medium=referral" target="_blank" rel="noopener">ReachAI</a></div>';
+  panel.querySelector('.rai-avatar').textContent = initials;
+  panel.querySelector('.rai-header-name').textContent = assistantName + ' · ' + workspaceName;
 
   document.body.appendChild(bubble);
   document.body.appendChild(panel);

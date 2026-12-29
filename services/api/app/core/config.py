@@ -1,6 +1,11 @@
 """Application settings loaded from environment variables."""
 from functools import lru_cache
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_SECRETS = {"", "change-me-in-production"}
+_MIN_PRODUCTION_SECRET_LEN = 16
 
 
 class Settings(BaseSettings):
@@ -60,13 +65,39 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        origins = [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        if self.environment == "production":
+            return [o for o in origins if o != "*"]
+        return origins
 
     @property
     def debug_routes_enabled(self) -> bool:
         if self.debug_endpoints_enabled is not None:
             return self.debug_endpoints_enabled
         return self.environment != "production"
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        if self.environment != "production":
+            return self
+        for env_name, value in (
+            ("ADMIN_API_KEY", self.admin_api_key),
+            ("JWT_SECRET", self.jwt_secret),
+            ("SESSION_SECRET_KEY", self.session_secret_key),
+        ):
+            if (
+                not value
+                or value in _INSECURE_SECRETS
+                or len(value) < _MIN_PRODUCTION_SECRET_LEN
+            ):
+                raise ValueError(
+                    f"{env_name} must be set to a strong secret of at least "
+                    f"{_MIN_PRODUCTION_SECRET_LEN} characters in production"
+                )
+        origins = [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        if not origins or "*" in origins:
+            raise ValueError("ALLOWED_ORIGINS must be an explicit allowlist in production")
+        return self
 
 
 @lru_cache

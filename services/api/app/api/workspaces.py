@@ -7,19 +7,22 @@ Day 2 changes:
 """
 import re
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin_auth import admin_key_matches
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.directory import normalize_category, normalize_zip_codes
+from app.core.html_safety import is_hex_color
 from app.core.jwt_utils import get_current_user_optional
+from app.core.oauth_connect import build_connect_url
+from app.models.calendar_connection import CalendarConnection
 from app.models import Workspace
 from app.models.user import User
 from app.models.workspace import BUSINESS, PENDING, WorkspaceOwner, ChatSession, Booking, KnowledgeDocument
-from app.services.calendly import build_authorize_url
 from app.services.founder_notify import enqueue_founder_signup_alert
 from app.services.master_calendar import cancel_mirrored_master_event, cancel_staff_calendar_event
 
@@ -44,6 +47,13 @@ class WorkspaceCreate(BaseModel):
     booking_routing: str | None = None
     weekly_hours: dict | None = None
     timezone: str | None = None
+
+    @field_validator("brand_primary")
+    @classmethod
+    def validate_brand_primary(cls, value: str) -> str:
+        if not is_hex_color(value):
+            raise ValueError("brand_primary must be a hex color like #175A74")
+        return value
 
 
 class WorkspaceResponse(BaseModel):
@@ -84,7 +94,9 @@ class WorkspaceMeListItem(BaseModel):
     directory_opt_in: bool = False
 
 
-def _workspace_response(workspace: Workspace, api_base: str) -> WorkspaceResponse:
+def _workspace_response(
+    workspace: Workspace, api_base: str, user_id: str | None = None
+) -> WorkspaceResponse:
     return WorkspaceResponse(
         id=workspace.id,
         slug=workspace.slug,
@@ -92,7 +104,12 @@ def _workspace_response(workspace: Workspace, api_base: str) -> WorkspaceRespons
         owner_email=workspace.owner_email,
         whitelisted=workspace.whitelisted,
         calendly_connected=workspace.calendly_token is not None,
-        calendly_connect_url=build_authorize_url(workspace.slug),
+        calendly_connect_url=build_connect_url(
+            api_base=api_base,
+            provider="calendly",
+            slug=workspace.slug,
+            user_id=user_id,
+        ),
         embed_code=f'<script src="{api_base}/v1/widget/{workspace.slug}.js" async></script>',
         onboarding_step=workspace.onboarding_step,
         trial_status=workspace.trial_status,
@@ -129,7 +146,7 @@ async def create_workspace(
     If session JWT is used, the workspace is automatically owned by the user.
     """
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
 
     if not is_admin and not user_id:
         raise HTTPException(401, "Missing admin key or user session")
@@ -197,7 +214,7 @@ async def create_workspace(
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
     await db.refresh(workspace, ["calendly_token"])
-    return _workspace_response(workspace, api_base)
+    return _workspace_response(workspace, api_base, user_id)
 
 
 @router.get("/me", response_model=list[WorkspaceMeListItem])
@@ -249,7 +266,7 @@ async def get_workspace(
 ):
     """Get workspace details. Accessible to admin OR to the workspace's owner."""
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
 
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
@@ -270,7 +287,7 @@ async def get_workspace(
             raise HTTPException(403, "You don't have access to this workspace")
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
-    return _workspace_response(workspace, api_base)
+    return _workspace_response(workspace, api_base, user_id)
 
 
 # ── Settings PATCH ─────────────────────────────────────────────────────────
@@ -282,6 +299,15 @@ class WorkspaceSettingsUpdate(BaseModel):
     tone: str | None = None
     brand_primary: str | None = None
     business_category: str | None = None
+
+    @field_validator("brand_primary")
+    @classmethod
+    def validate_brand_primary(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if not is_hex_color(value):
+            raise ValueError("brand_primary must be a hex color like #175A74")
+        return value
     service_zip_codes: list[str] | str | None = None
     service_radius_miles: int | None = Field(None, ge=0)
     directory_opt_in: bool | None = None
@@ -302,7 +328,7 @@ async def update_workspace_settings(
 ):
     """Update assistant/workspace settings. Auth: admin or workspace owner."""
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
 
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
@@ -352,7 +378,12 @@ async def update_workspace_settings(
     if payload.timezone is not None:
         workspace.timezone = payload.timezone
     if payload.master_calendar_connection_id is not None:
-        workspace.master_calendar_connection_id = payload.master_calendar_connection_id or None
+        connection_id = payload.master_calendar_connection_id or None
+        if connection_id:
+            conn = await db.get(CalendarConnection, connection_id)
+            if not conn or conn.workspace_id != workspace.id:
+                raise HTTPException(400, "master_calendar_connection_id is not in this workspace")
+        workspace.master_calendar_connection_id = connection_id
     if payload.master_external_calendar_id is not None:
         workspace.master_external_calendar_id = payload.master_external_calendar_id or None
 
@@ -361,7 +392,7 @@ async def update_workspace_settings(
 
     api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
     await db.refresh(workspace, ["calendly_token"])
-    return _workspace_response(workspace, api_base)
+    return _workspace_response(workspace, api_base, user_id)
 
 
 # ── Analytics ──────────────────────────────────────────────────────────────
@@ -381,7 +412,7 @@ async def get_workspace_analytics(
     user_id: str | None = Depends(get_current_user_optional),
 ):
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
@@ -459,7 +490,7 @@ class AppointmentItem(BaseModel):
     status: str | None = None
 
 
-@router.get("/{slug}/assign-owner")
+@router.post("/{slug}/assign-owner")
 async def assign_workspace_owner(
     slug: str,
     owner_email: str,
@@ -472,7 +503,7 @@ async def assign_workspace_owner(
     The user must have logged in at least once so their account exists.
     """
     settings = get_settings()
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(403, "Admin key required")
 
     ws_result = await db.execute(select(Workspace).where(Workspace.slug == slug))
@@ -501,7 +532,7 @@ async def assign_workspace_owner(
     return {"ok": True, "workspace": slug, "owner_email": owner_email}
 
 
-@router.get("/{slug}/clone")
+@router.post("/{slug}/clone")
 async def copy_workspace_settings(
     slug: str,
     to: str,
@@ -516,7 +547,7 @@ async def copy_workspace_settings(
     Does NOT copy: slug, id, owner, calendar connections, chat sessions, bookings.
     """
     settings = get_settings()
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(403, "Admin key required")
 
     src_result = await db.execute(select(Workspace).where(Workspace.slug == slug))
@@ -585,7 +616,7 @@ async def delete_workspace(
 ):
     """Admin-only: permanently delete a workspace and all its data."""
     settings = get_settings()
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(403, "Admin key required")
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
@@ -604,7 +635,7 @@ async def delete_all_workspace_appointments(
 ):
     """Admin-only: delete all booking records for a workspace."""
     settings = get_settings()
-    if not x_admin_key or x_admin_key != settings.admin_api_key:
+    if not admin_key_matches(x_admin_key):
         raise HTTPException(403, "Admin key required")
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
@@ -630,7 +661,7 @@ async def delete_appointment(
 ):
     """Delete a single booking record. Requires admin key or workspace owner."""
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
@@ -672,13 +703,13 @@ async def delete_appointment(
 @router.get("/{slug}/appointments", response_model=list[AppointmentItem])
 async def get_workspace_appointments(
     slug: str,
-    limit: int = 20,
+    limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
     user_id: str | None = Depends(get_current_user_optional),
 ):
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:
@@ -739,7 +770,7 @@ async def cancel_appointment(
 ):
     """Soft-cancel a booking so utilization can count it without deleting history."""
     settings = get_settings()
-    is_admin = x_admin_key and x_admin_key == settings.admin_api_key
+    is_admin = admin_key_matches(x_admin_key)
     result = await db.execute(select(Workspace).where(Workspace.slug == slug))
     workspace = result.scalar_one_or_none()
     if not workspace:

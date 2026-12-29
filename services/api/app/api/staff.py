@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.jwt_utils import get_current_user_optional
+from app.core.oauth_connect import build_connect_url
 from app.core.workspace_auth import load_workspace_owner_or_admin
 from app.models.calendar_connection import CalendarConnection
 from app.models.staff import StaffMember
@@ -240,10 +241,17 @@ async def link_staff_calendar(
     else:
         settings = get_settings()
         api_base = settings.calendly_redirect_uri.rsplit("/v1/", 1)[0]
+        extra = {"staff_id": staff.id, "staff_name": staff.name}
         connect_urls = {
-            "google": f"{api_base}/v1/google/connect/{slug}?staff_id={staff.id}&staff_name={staff.name}",
-            "outlook": f"{api_base}/v1/outlook/connect/{slug}?staff_id={staff.id}&staff_name={staff.name}",
-            "calendly": f"{api_base}/v1/calendly/connect/{slug}",
+            "google": build_connect_url(
+                api_base=api_base, provider="google", slug=slug, user_id=user_id, extra=extra
+            ),
+            "outlook": build_connect_url(
+                api_base=api_base, provider="outlook", slug=slug, user_id=user_id, extra=extra
+            ),
+            "calendly": build_connect_url(
+                api_base=api_base, provider="calendly", slug=slug, user_id=user_id
+            ),
         }
         await db.commit()
         await db.refresh(staff)

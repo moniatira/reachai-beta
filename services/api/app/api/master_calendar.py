@@ -33,6 +33,8 @@ async def get_master_calendar(
         raise HTTPException(400, "start_date and end_date must be ISO dates or datetimes")
     if end < start:
         raise HTTPException(400, "end_date must be on or after start_date")
+    if (end - start).days > 62:
+        raise HTTPException(400, "Date range cannot exceed 62 days")
     return await aggregate_master_calendar(db, workspace, start, end, staff_id=staff_id)
 
 
@@ -47,10 +49,12 @@ async def get_workspace_utilization(
 ):
     workspace = await load_workspace_owner_or_admin(slug, db, x_admin_key, user_id)
     try:
-        parse_range_bound(start_date)
-        parse_range_bound(end_date, end_of_day=True)
+        start = parse_range_bound(start_date)
+        end = parse_range_bound(end_date, end_of_day=True)
     except ValueError:
         raise HTTPException(400, "start_date and end_date must be ISO dates or datetimes")
+    if (end - start).days > 62:
+        raise HTTPException(400, "Date range cannot exceed 62 days")
     return await utilization_for_workspace(db, workspace, start_date, end_date)
 
 
@@ -64,10 +68,12 @@ async def get_owner_utilization(
 ):
     """Utilization across every workspace the current owner can access."""
     try:
-        parse_range_bound(start_date)
-        parse_range_bound(end_date, end_of_day=True)
+        start = parse_range_bound(start_date)
+        end = parse_range_bound(end_date, end_of_day=True)
     except ValueError:
         raise HTTPException(400, "start_date and end_date must be ISO dates or datetimes")
+    if (end - start).days > 62:
+        raise HTTPException(400, "Date range cannot exceed 62 days")
 
     owned = await list_owned_workspaces(db, user_id)
     if workspace_id:

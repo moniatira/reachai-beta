@@ -18,6 +18,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from app.core.ssrf import UnsafeURLError, assert_public_http_url
+
 
 logger = logging.getLogger(__name__)
 
@@ -110,12 +112,35 @@ def _clean_html_to_text(html: str) -> str:
     return text
 
 
+MAX_RESPONSE_BYTES = 1_000_000
+
+
 async def _fetch_one(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
     """Fetch one URL. Returns (final_url, text_content) or raises ExtractError."""
+    current = url
+    resp = None
     try:
-        resp = await client.get(url, follow_redirects=True, timeout=PER_REQUEST_TIMEOUT)
+        for _ in range(4):
+            assert_public_http_url(current)
+            resp = await client.get(current, follow_redirects=False, timeout=PER_REQUEST_TIMEOUT)
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                location = resp.headers.get("location")
+                if not location:
+                    raise ExtractError(f"{current} redirected without a Location header")
+                current = str(resp.url.join(location))
+                continue
+            break
+        else:
+            raise ExtractError(f"{url} exceeded redirect limit")
+    except UnsafeURLError as e:
+        raise ExtractError(str(e))
     except httpx.HTTPError as e:
         raise ExtractError(f"Network error for {url}: {e}")
+
+    if resp is None:
+        raise ExtractError(f"Network error for {url}")
+    if len(resp.content) > MAX_RESPONSE_BYTES:
+        raise ExtractError(f"{url} exceeded the maximum allowed size")
 
     if resp.status_code != 200:
         raise ExtractError(f"{url} returned status {resp.status_code}")
@@ -169,6 +194,10 @@ async def crawl_business_site(start_url: str) -> dict:
     """
     if not start_url.startswith(("http://", "https://")):
         start_url = "https://" + start_url
+    try:
+        assert_public_http_url(start_url)
+    except UnsafeURLError as e:
+        raise ExtractError(str(e))
 
     async with httpx.AsyncClient(
         headers={"User-Agent": USER_AGENT},
@@ -182,7 +211,13 @@ async def crawl_business_site(start_url: str) -> dict:
 
         # 2. Get the raw homepage HTML again to extract links (re-fetch is cheap, cached by httpx)
         try:
-            homepage_resp = await client.get(start_url, follow_redirects=True, timeout=PER_REQUEST_TIMEOUT)
+            homepage_resp = await client.get(start_url, follow_redirects=False, timeout=PER_REQUEST_TIMEOUT)
+            if homepage_resp.status_code in {301, 302, 303, 307, 308}:
+                location = homepage_resp.headers.get("location")
+                if location:
+                    redirected = str(homepage_resp.url.join(location))
+                    assert_public_http_url(redirected)
+                    homepage_resp = await client.get(redirected, follow_redirects=False, timeout=PER_REQUEST_TIMEOUT)
             homepage_html = homepage_resp.text
         except httpx.HTTPError:
             homepage_html = ""  # Continue with just homepage text

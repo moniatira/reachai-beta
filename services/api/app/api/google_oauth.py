@@ -6,19 +6,24 @@ GET  /v1/google/callback          → handles OAuth callback, saves tokens
 from __future__ import annotations
 
 import logging
-import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.core.html_safety import escape_html
+from app.core.oauth_connect import (
+    load_oauth_state,
+    load_workspace_for_connect,
+    mint_oauth_state,
+    set_nonce_cookie,
+)
 from app.models import Workspace
 from app.models.calendar_connection import CalendarConnection
 from app.services.calendar.google_provider import GOOGLE_AUTH_URL, GOOGLE_SCOPES, GOOGLE_TOKEN_URL
@@ -30,33 +35,34 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/google", tags=["google_oauth"])
 
 
-def _state_serializer():
-    settings = get_settings()
-    return URLSafeTimedSerializer(settings.session_secret_key, salt="google-oauth")
-
-
 @router.get("/connect/{slug}")
 async def google_connect(
     slug: str,
+    request: Request,
     staff_name: str | None = Query(None, description="Name of the staff member this calendar belongs to (e.g. 'Aisha')"),
     staff_id: str | None = Query(None, description="Staff member ID to attach this calendar to"),
+    ticket: str | None = Query(None, description="Short-lived connect ticket for browser redirects"),
     db: AsyncSession = Depends(get_db),
+    x_admin_key: str | None = Header(None, alias="X-Admin-Key"),
 ):
     """Start the Google OAuth flow for a workspace."""
     settings = get_settings()
     if not settings.google_client_id:
         raise HTTPException(503, "Google OAuth not configured on server")
 
-    # Verify workspace exists
-    result = await db.execute(select(Workspace).where(Workspace.slug == slug))
-    workspace = result.scalar_one_or_none()
-    if not workspace:
-        raise HTTPException(404, "Workspace not found")
+    workspace = await load_workspace_for_connect(
+        slug=slug,
+        provider="google",
+        request=request,
+        db=db,
+        ticket=ticket,
+        x_admin_key=x_admin_key,
+    )
 
-    # Build signed state to prevent CSRF + carry workspace context
-    serializer = _state_serializer()
-    nonce = secrets.token_urlsafe(16)
-    state = serializer.dumps({"slug": slug, "nonce": nonce, "staff_name": staff_name, "staff_id": staff_id})
+    state, nonce = mint_oauth_state(
+        "google",
+        {"slug": workspace.slug, "staff_name": staff_name, "staff_id": staff_id},
+    )
 
     params = {
         "client_id": settings.google_client_id,
@@ -69,7 +75,9 @@ async def google_connect(
         "include_granted_scopes": "true",
     }
     auth_url = f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(auth_url)
+    redirect = RedirectResponse(auth_url)
+    set_nonce_cookie(redirect, nonce)
+    return redirect
 
 
 @router.get("/callback")
@@ -88,11 +96,10 @@ async def google_callback(
 
     settings = get_settings()
 
-    # Verify state
     try:
-        state_data = _state_serializer().loads(state, max_age=600)
-    except BadSignature:
-        return HTMLResponse(_error_page("Invalid or expired authorization state"), status_code=400)
+        state_data = load_oauth_state("google", state, request)
+    except HTTPException as exc:
+        return HTMLResponse(_error_page(str(exc.detail)), status_code=exc.status_code)
 
     slug = state_data["slug"]
     staff_name = state_data.get("staff_name")
@@ -207,7 +214,13 @@ async def google_callback(
 
 
 def _success_page(workspace_name: str, provider: str, account_email: str | None) -> str:
-    email_line = f"<p class='small'>Connected as <b>{account_email}</b></p>" if account_email else ""
+    safe_provider = escape_html(provider)
+    safe_name = escape_html(workspace_name)
+    email_line = (
+        f"<p class='small'>Connected as <b>{escape_html(account_email)}</b></p>"
+        if account_email
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html>
 <head>
@@ -226,8 +239,8 @@ p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 12px}}
 <body>
 <div class="card">
   <div class="check">✓</div>
-  <h1>{provider} connected!</h1>
-  <p>{workspace_name} can now book appointments through {provider}.</p>
+  <h1>{safe_provider} connected!</h1>
+  <p>{safe_name} can now book appointments through {safe_provider}.</p>
   {email_line}
   <p class="small">You can close this window and return to your dashboard.</p>
   <div class="brand">R∙ ReachAI</div>
@@ -250,7 +263,7 @@ p{{color:#5F5E5A;line-height:1.6;font-size:15px;margin:0 0 18px}}
 <body>
 <div class="card">
   <h1>Couldn't connect Google Calendar</h1>
-  <p>{message}</p>
+  <p>{escape_html(message)}</p>
   <p class="small">If this keeps happening, contact support.</p>
   <div class="brand">R∙ ReachAI</div>
 </div>
